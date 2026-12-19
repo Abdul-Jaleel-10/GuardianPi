@@ -109,6 +109,20 @@
   --header-h: 64px;
   --content-max: 1480px;
 
+  /* Sidebar and header surfaces (themeable) */
+  --sb-bg: var(--graphite);
+  --sb-border: #0f1722;
+  --sb-text: #b4bfce;
+  --sb-text-strong: #ffffff;
+  --sb-label: #9aa8bc;
+  --sb-muted: #a3b0c2;
+  --sb-row: #c3cddb;
+  --sb-hover: rgba(255, 255, 255, 0.06);
+  --sb-active: rgba(255, 255, 255, 0.09);
+  --sb-line: rgba(255, 255, 255, 0.09);
+  --sb-avatar: var(--graphite-3);
+  --header-bg: rgba(255, 255, 255, 0.92);
+
   /* Legacy aliases used by the earlier components. Keep until all are retired. */
   --line-soft: var(--line);
   --r-md-legacy: var(--r-lg);

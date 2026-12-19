@@ -2,12 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { PanelLeftClose, PanelLeftOpen, Play, LogOut, X, ChevronsUpDown } from 'lucide-react';
 import Logo from './brand/Logo';
 import { NAV_GROUPS } from './nav';
+import { THEMES, useTheme } from './theme';
 
 export default function Sidebar({
   page, onNavigate, collapsed, onToggle, mobileOpen, onCloseMobile,
   activeCount, healthRows, authUser, isRemote, onDemo, onLogout
 }) {
   const [menu, setMenu] = useState(false);
+  const theme = useTheme();
   const wrap = useRef(null);
 
   useEffect(() => {
@@ -33,7 +35,7 @@ export default function Sidebar({
       <aside className="sidebar" aria-label="Primary">
         <div className="sb-brand">
           <a href="/dashboard" onClick={(e) => go(e, 'overview')} aria-label="GuardianPi overview" style={{ textDecoration: 'none' }}>
-            <Logo size={32} tone="light" version />
+            <Logo size={32} tone={theme.meta.lightSidebar ? 'dark' : 'light'} version />
           </a>
           <button type="button" className="sb-collapse" onClick={onToggle} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} data-tip={collapsed ? 'Expand' : 'Collapse'}>
             {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
@@ -94,6 +96,17 @@ export default function Sidebar({
           </button>
           {menu && (
             <div className="menu up" role="menu" style={{ left: 12, right: 12, minWidth: 0 }}>
+              <div className="theme-picker" role="radiogroup" aria-label="Appearance">
+                <h4>Appearance</h4>
+                <div className="theme-options">
+                  {THEMES.map((t) => (
+                    <button key={t.id} type="button" role="radio" aria-checked={theme.id === t.id} className="theme-opt" onClick={() => theme.set(t.id)}>
+                      <span className="theme-sw" style={{ background: t.colors[0] }} aria-hidden="true"><i style={{ background: t.colors[1] }} /></span>
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               {!isRemote && (
                 <button type="button" role="menuitem" className="menu-item" onClick={() => { setMenu(false); onDemo(); }}>
                   <Play size={16} aria-hidden="true" /> Run a demo incident
