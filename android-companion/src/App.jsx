@@ -9,9 +9,9 @@ import TestCallDialog from './components/TestCallDialog';
 import {
   connectionChip,
   deriveHero,
+  deriveStatus,
   formatMasked,
-  friendlyError,
-  isGpsError
+  friendlyError
 } from './utils/plainLanguage';
 import EmergencyCallNative, { isNativeAndroid } from './plugins/emergencyCall';
 import {
@@ -732,6 +732,7 @@ export default function App() {
     setSharingActive(true);
     setGpsStatus('WAITING_FIX');
     lastSentAtRef.current = 0;
+    setLastBackendSync(null); // display only: 'last success' must not show a previous run
 
     const onFix = (coords, ts) => {
       const nextPos = {
@@ -960,22 +961,24 @@ export default function App() {
     callPermission: capabilities.callPermission
   });
 
-  const locationValue = monitoring
-    ? gpsStatus === 'ACTIVE'
-      ? position && position.accuracy_m > 0
-        ? `Sharing, accurate to ~${Math.round(position.accuracy_m)} m`
-        : 'Sharing'
-      : isGpsError(gpsStatus)
-        ? 'Not working'
-        : 'Waiting for a fix'
-    : permissionState === 'denied'
-      ? 'Off, needs permission'
-      : 'Off';
-  const callValue = autoCallEnabled
-    ? nativeAndroid && capabilities.callPermission !== 'granted'
-      ? 'Needs permission'
-      : 'On'
-    : 'Off';
+  const syncFailing = Boolean(gpsError && gpsError.startsWith('Backend sync warning'));
+  const groups = deriveStatus({
+    backendStatus,
+    networkConnected,
+    permissionState,
+    monitoring,
+    gpsStatus,
+    position,
+    accuracyPoor: Boolean(accuracyPoor),
+    lastSync: lastBackendSync,
+    syncFailing,
+    pollFailing,
+    autoCallEnabled,
+    nativeAndroid,
+    capabilities,
+    maskedContact,
+    deviceId: sessionInfo?.device_id
+  });
 
   const notices = [];
   if (gpsError || monitoringError) {
@@ -986,6 +989,15 @@ export default function App() {
       key: 'accuracy',
       tone: 'warn',
       text: `Your location signal is weak (about ${Math.round(position.accuracy_m)} m). GuardianPi waits for a sharper fix.`
+    });
+  }
+  if (!monitoring && backendStatus === 'OFFLINE') {
+    notices.push({
+      key: 'gateway',
+      tone: 'danger',
+      text: networkConnected
+        ? "Can't reach the GuardianPi gateway right now. Check the web address in Settings."
+        : 'This phone has no network connection.'
     });
   }
   if (callError && !pollFailing) {
@@ -1027,9 +1039,7 @@ export default function App() {
         <StatusView
           hero={hero}
           onHeroAction={handleHeroAction}
-          locationValue={locationValue}
-          contactValue={maskedContact}
-          callValue={callValue}
+          groups={groups}
           onJump={jumpTo}
           lastCallEvent={lastCallEvent}
           notices={notices}

@@ -14,7 +14,9 @@ import {
   stopMobileLocation,
   verifyMobileSession
 } from '../services/api';
-import { Brand, Banner, Pill } from '../components/ui';
+import { Banner } from '../components/ui';
+import Logo from '../components/brand/Logo';
+import { MotorcycleIcon } from '../components/art/MotorcycleArt';
 import './location-companion.css';
 
 const SEND_INTERVAL_MS = 5000;
@@ -487,20 +489,50 @@ export default function LocationCompanionPage() {
   const paired = !unpaired && backendStatus !== 'CHECKING';
   const isSharingOk = view.kind === 'ok';
 
+  // Three honest readiness lights, derived only from state this page already tracks.
+  const gpsLight =
+    gpsStatus === 'ACTIVE' && sharingActive
+      ? ['ok', 'Receiving']
+      : sharingActive && gpsStatus === 'WAITING_FIX'
+        ? ['warn', 'Searching']
+        : gpsStatus === 'ERROR' || gpsStatus === 'INSECURE'
+          ? ['bad', 'Problem']
+          : ['off', 'Off'];
+  const linkLight = !online
+    ? ['warn', 'Offline']
+    : backendStatus === 'ERROR'
+      ? ['warn', "Can't reach"]
+      : backendStatus === 'CONNECTED'
+        ? ['ok', 'Reachable']
+        : ['off', 'Checking'];
+  const lights = [
+    ['Phone', ['ok', 'Paired']],
+    ['GPS', gpsLight],
+    ['Connection', linkLight]
+  ];
+
+  const pillTone = view.pill[0];
+
   return (
     <div className="lc-page">
-      <main className="lc-shell">
-        <header className="lc-head">
-          <Brand />
-          <Pill tone={view.pill[0]} dot>
+      <header className="lc-header">
+        <div className="lc-header-inner">
+          <Logo size={30} tone="light" />
+          <span className={`lc-pill ${pillTone}`}>
+            <span className="lc-pill-dot" aria-hidden="true" />
             {view.pill[1]}
-          </Pill>
-        </header>
+          </span>
+        </div>
+      </header>
 
+      <main className="lc-shell" id="main">
         <section className={`lc-hero ${view.tone}`} aria-labelledby="lc-title">
+          <p className="lc-eyebrow">
+            <MotorcycleIcon size={16} strokeWidth={1.9} /> Rider location sharing
+          </p>
           <div className="lc-status" role="status" aria-live="polite" aria-atomic="true">
-            <span className="lc-icon" aria-hidden="true">
-              <Icon size={38} className={view.spin ? 'spin' : undefined} />
+            <span className={`lc-ring${isSharingOk ? ' pulse' : ''}`} aria-hidden="true">
+              <Icon size={40} className={view.spin ? 'spin' : undefined} />
             </span>
             <h1 id="lc-title" className="lc-title">
               {view.title}
@@ -575,13 +607,32 @@ export default function LocationCompanionPage() {
           </Banner>
         )}
 
-        {isSharingOk && <p className="lc-quiet">Keep this page open and the phone on the bike.</p>}
+        {paired && (
+          <ul className="lc-lights" aria-label="Readiness">
+            {lights.map(([label, [tone, text]]) => (
+              <li key={label} className={tone}>
+                <span className="lc-light-label">{label}</span>
+                <span className="lc-light-value">
+                  <span className="lc-light-dot" aria-hidden="true" />
+                  {text}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {(isSharingOk || view.kind === 'idle' || view.kind === 'pair') && (
+          <p className="lc-quiet">
+            {isSharingOk ? 'Keep this page open and the phone on the bike. ' : 'Set this up before you ride. '}
+            Please don&rsquo;t use your phone while riding.
+          </p>
+        )}
 
         {paired && (
-          <details className="more lc-details">
+          <details className="lc-details">
             <summary>Details</summary>
-            <div className="more-body">
-              <dl className="kv lc-kv">
+            <div className="lc-details-body">
+              <dl className="lc-kv">
                 <dt>Latitude</dt>
                 <dd className="num">{position ? position.latitude.toFixed(6) : 'Not yet'}</dd>
                 <dt>Longitude</dt>
@@ -610,7 +661,7 @@ export default function LocationCompanionPage() {
                   href={mapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="btn btn-secondary btn-lg btn-block lc-maps"
+                  className="btn btn-secondary btn-lg btn-block"
                 >
                   <MapPin size={18} aria-hidden="true" />
                   Open my position in Maps
@@ -620,6 +671,11 @@ export default function LocationCompanionPage() {
             </div>
           </details>
         )}
+
+        <footer className="lc-footer">
+          <span className="lc-rule" aria-hidden="true" />
+          GuardianPi · Intelligent Motorcycle Safety &amp; Emergency Response
+        </footer>
       </main>
     </div>
   );

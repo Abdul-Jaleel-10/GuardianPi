@@ -1,10 +1,13 @@
 import React, { Component, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   Clock,
+  Hospital,
   ImageOff,
   Link2Off,
+  LifeBuoy,
   Loader2,
   MapPin,
   MessageSquare,
@@ -27,9 +30,11 @@ import {
   shortDate,
   timeAgo,
   whenText, placeName } from '../utils/labels';
-import { Banner, Brand, Pill } from '../components/ui';
-import HospitalPanel from '../components/HospitalPanel';
-import ImageLightbox from '../components/ImageLightbox';
+import { Banner, Pill } from '../components/ui';
+import Logo from '../components/brand/Logo';
+import SharedHospitals from '../components/shared/SharedHospitals';
+import PhotoViewer from '../components/shared/PhotoViewer';
+import ShareLocationButton from '../components/shared/ShareLocationButton';
 import './shared-incident.css';
 
 const TOKEN_FORMAT_RE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -96,13 +101,20 @@ function sourceWords(code) {
  * The backend's own notes are written for operators and mention carriers and phone
  * internals. Use one only when it reads as plain language; otherwise use our wording.
  */
-const JARGON_WORDS_RE = /twilio|\bsim\b|intent|companion|backend|queue|carrier|handset|dialer|revalidat|permission|android|\bapi\b/i;
+const JARGON_WORDS_RE = /twilio|\bsim\b|intent|companion|backend|queue|carrier|handset|dialer|revalidat|permission|android|answer|\bapi\b/i;
 const ALL_CAPS_RE = /[A-Z]{3,}/;
 function plainNote(backendNote, fallback) {
   const text = safeText(backendNote, '').trim();
   if (text && !JARGON_WORDS_RE.test(text) && !ALL_CAPS_RE.test(text) && text.length < 160) return text;
   return fallback;
 }
+
+/** Call wording for this page: plain, and never claims the call was picked up. */
+const CALL_WORDING = {
+  CALL_INITIATED: { note: "The call was started from the rider's phone. We can't tell whether anyone picked up." },
+  CALL_BLOCKED: { note: 'The phone stopped the automatic call. Contact the emergency contact directly.' },
+  PERMISSION_UNAVAILABLE: { label: 'Not placed', note: "The rider's phone was not set up to place the call. Contact the emergency contact directly." }
+};
 
 function makeClockSnapshot(serverTime) {
   const d = parseServerTimestamp(serverTime);
@@ -140,6 +152,39 @@ function expiryText(expiresAt, nowMs) {
   if (hours < 72) return `Link expires in ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
   const days = Math.round(hours / 24);
   return `Link expires in ${days} days`;
+}
+
+/** "19 Dec 2026", with "Today" or "Yesterday" in front when that is true. */
+function dayText(ts) {
+  const d = parseServerTimestamp(ts);
+  if (!d) return '';
+  const full = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  const rel = shortDate(ts);
+  return rel === 'Today' || rel === 'Yesterday' ? `${rel}, ${full}` : full;
+}
+
+/* ------------------------------------------------------------------ */
+/* Frame: header shared by every state                                 */
+/* ------------------------------------------------------------------ */
+
+function ViewerHeader() {
+  return (
+    <header className="si-header">
+      <div className="si-header-inner">
+        <Logo size={30} tone="light" />
+        <span className="si-header-tag">Emergency view</span>
+      </div>
+    </header>
+  );
+}
+
+function ErrorFooter() {
+  return (
+    <footer className="si-footer si-footer-brand">
+      <span className="si-rule" aria-hidden="true" />
+      <span>GuardianPi · Intelligent Motorcycle Safety &amp; Emergency Response</span>
+    </footer>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -186,12 +231,10 @@ export class SharedIncidentErrorBoundary extends Component {
 
     return (
       <div className="si-page">
-        <header className="si-header">
-          <div className="si-header-inner"><Brand /></div>
-        </header>
-        <main className="si-main">
-          <div className="card si-error" role="alert">
-            <span className="si-error-icon" aria-hidden="true"><AlertTriangle size={24} /></span>
+        <ViewerHeader />
+        <main className="si-main si-main-narrow">
+          <div className="si-error" role="alert">
+            <span className="si-error-icon warn" aria-hidden="true"><AlertTriangle size={26} /></span>
             <h1>{title}</h1>
             <p>{message}</p>
             {typeof window !== 'undefined' && (
@@ -200,6 +243,7 @@ export class SharedIncidentErrorBoundary extends Component {
               </button>
             )}
           </div>
+          <ErrorFooter />
         </main>
       </div>
     );
@@ -210,44 +254,67 @@ export class SharedIncidentErrorBoundary extends Component {
 /* Page sections                                                       */
 /* ------------------------------------------------------------------ */
 
-function statusView(incident, state, demo, nowMs) {
-  const ago = timeAgo(incident.timestamp, nowMs);
-  const clock = clockTime(incident.timestamp);
-  const when = clock ? `${shortDate(incident.timestamp)} at ${clock}` : formatDateTimeString(incident.timestamp, '');
-
+function statusView(state, demo) {
   if (state.key === 'cancelled') {
-    return { tone: 'si-neutral', pill: { tone: '', text: 'False alarm' }, title: 'Cancelled as a false alarm', sub: 'No help was requested.' };
+    return { tone: 'neutral', pill: { tone: '', text: 'False alarm' }, title: 'Cancelled as a false alarm', sub: 'No help was requested.', live: false };
   }
   if (state.key === 'resolved') {
     return {
-      tone: 'si-ok',
+      tone: 'ok',
       pill: { tone: 'ok', text: 'Resolved' },
-      title: 'This incident was marked resolved.',
-      sub: ago ? `Crash detected ${ago}, ${when}.` : when
+      title: demo ? 'Demo incident marked resolved' : 'Incident marked resolved',
+      sub: 'This motorcycle accident was closed as resolved.',
+      live: false
     };
   }
-  const crash = demo ? 'Demo crash detected' : 'Crash detected';
-  const title = ago ? `${crash} ${ago}` : crash;
+  const title = demo ? 'Demo: motorcycle accident detected' : 'Motorcycle accident detected';
   if (state.key === 'deciding') {
-    return { tone: 'si-warn', pill: { tone: 'warn', text: 'Rider can still cancel' }, title, sub: when };
+    return { tone: 'warn', pill: { tone: 'warn', text: 'Rider can still cancel' }, title, sub: 'The rider has a short time to cancel a false alarm. Messages go out when it ends.', live: true };
   }
-  return { tone: 'si-bad', pill: { tone: 'bad', text: 'Needs attention' }, title, sub: when };
+  return { tone: 'bad', pill: { tone: 'bad', text: 'Needs attention' }, title, sub: 'Check on the rider and arrange help.', live: true };
 }
 
 function StatusCard({ incident, nowMs }) {
   const state = incidentState(incident);
   const demo = isDemo(incident);
-  const view = statusView(incident, state, demo, nowMs);
-  const tone = demo ? 'si-demo' : view.tone;
+  const view = statusView(state, demo);
+  const tone = demo ? 'demo' : view.tone;
   const pill = demo ? { tone: 'demo', text: 'Demo' } : view.pill;
   const vehicle = safeText(incident.vehicle_id, '');
   const id = safeText(incident.incident_id, '');
 
+  const clock = clockTime(incident.timestamp);
+  const day = dayText(incident.timestamp);
+  const ago = timeAgo(incident.timestamp, nowMs);
+  const fallbackWhen = !clock ? formatDateTimeString(incident.timestamp, '') : '';
+
   return (
-    <section className={`card si-status ${tone}`} aria-labelledby="si-title">
-      <div className="si-pillrow"><Pill tone={pill.tone} dot>{pill.text}</Pill></div>
+    <section className={`si-hero ${tone}`} aria-labelledby="si-title">
+      <div className="si-hero-top">
+        <span className={`si-badge ${pill.tone}`}>
+          {view.live && !demo && <span className="si-live" aria-hidden="true" />}
+          {pill.text}
+        </span>
+      </div>
       <h1 id="si-title" className="si-headline">{view.title}</h1>
       {view.sub && <p className="si-sub">{view.sub}</p>}
+
+      {(clock || ago || fallbackWhen) && (
+        <dl className="si-when">
+          <div>
+            <dt>Detected at</dt>
+            <dd className="si-when-v">{clock || fallbackWhen}</dd>
+            {day && <dd className="si-when-s">{day}</dd>}
+          </div>
+          {ago && (
+            <div>
+              <dt>How long ago</dt>
+              <dd className="si-when-v">{ago}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+
       {(vehicle || id) && (
         <dl className="si-meta">
           {vehicle && (
@@ -268,39 +335,97 @@ function StatusCard({ incident, nowMs }) {
   );
 }
 
+function SectionTitle({ icon: Icon, id, children, tone = '' }) {
+  return (
+    <div className="si-h2-row">
+      <span className={`si-pin ${tone}`} aria-hidden="true"><Icon size={19} /></span>
+      <h2 id={id} className="si-h2">{children}</h2>
+    </div>
+  );
+}
+
 function WhereCard({ incident, nowMs }) {
   const loc = locationState(incident);
   const hasCoords = hasValidCoordinates(incident);
   const mapsUrl = safeMapsUrl(incident);
   const name = placeName(incident) || '';
   const fixTime = incident.location_timestamp ? whenText(incident.location_timestamp, nowMs) : '';
-  const pinTone = loc.tone === 'ok' || loc.tone === '' ? 'neutral' : loc.tone === 'warn' ? 'warn' : '';
+  const pinTone = !hasCoords ? 'warn' : loc.tone === 'warn' ? 'warn' : 'neutral';
+  const accuracy =
+    incident.location_accuracy_m != null && incident.location_accuracy_m !== '' && Number.isFinite(Number(incident.location_accuracy_m))
+      ? `About ${Math.round(Number(incident.location_accuracy_m))} m`
+      : null;
 
   return (
-    <section className="card card-pad stack" aria-labelledby="si-where">
-      <div className="si-where-head">
-        <span className={`where-pin ${hasCoords ? pinTone : ''}`} aria-hidden="true"><MapPin size={20} /></span>
-        <h2 id="si-where">Where</h2>
-      </div>
+    <section className="si-card" aria-labelledby="si-where">
+      <SectionTitle icon={MapPin} id="si-where" tone={pinTone}>Rider&rsquo;s location</SectionTitle>
 
       {hasCoords ? (
-        <>
+        <div className="si-stack">
           {name && <p className="si-place">{name}</p>}
           {loc.tone === 'warn' && loc.note && <Banner tone="warn">{loc.note}</Banner>}
           {mapsUrl && (
-            <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-lg btn-block">
-              <Navigation size={20} aria-hidden="true" /> Open in Maps
+            <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-lg btn-block si-maps">
+              <Navigation size={21} aria-hidden="true" /> Open in Maps
             </a>
           )}
-          <div className="stack-sm">
-            <span className="si-coords num">{`${safeText(incident.latitude)}, ${safeText(incident.longitude)}`}</span>
-            {loc.tone !== 'warn' && loc.note && <p className="hint">{loc.note}</p>}
-            {loc.tone === 'warn' && fixTime && <p className="hint">{`Last position recorded ${fixTime}.`}</p>}
-          </div>
-        </>
+          <dl className="si-facts">
+            <div>
+              <dt>Coordinates</dt>
+              <dd className="si-coords">{`${safeText(incident.latitude)}, ${safeText(incident.longitude)}`}</dd>
+            </div>
+            <div>
+              <dt>Source</dt>
+              <dd>{loc.label}</dd>
+            </div>
+            <div>
+              <dt>Accuracy</dt>
+              <dd>{accuracy || 'Not recorded'}</dd>
+            </div>
+            {fixTime && (
+              <div>
+                <dt>{loc.tone === 'warn' ? 'Last position recorded' : 'Position recorded'}</dt>
+                <dd>{fixTime}</dd>
+              </div>
+            )}
+          </dl>
+          {loc.tone !== 'warn' && loc.note && loc.tone !== 'ok' && <p className="si-muted">{loc.note}</p>}
+        </div>
       ) : (
-        <Banner tone="bad">{loc.note || 'No GPS position was available. Call the rider.'}</Banner>
+        <Banner tone="warn">{loc.note || 'No GPS position was available. Call the rider.'}</Banner>
       )}
+    </section>
+  );
+}
+
+function GuidanceCard({ incident }) {
+  const mapsUrl = safeMapsUrl(incident);
+  return (
+    <section className="si-card" aria-labelledby="si-help">
+      <SectionTitle icon={LifeBuoy} id="si-help" tone="neutral">Helping the rider</SectionTitle>
+      <ol className="si-steps">
+        <li>
+          <span className="si-num" aria-hidden="true">1</span>
+          <div>
+            <strong>Call the rider.</strong>
+            <p>If you have their number, call now. Do not wait for more information.</p>
+          </div>
+        </li>
+        <li>
+          <span className="si-num" aria-hidden="true">2</span>
+          <div>
+            <strong>Call your local emergency number if they need help.</strong>
+            <p>GuardianPi has not called an ambulance or any emergency service. Give them the location below.</p>
+          </div>
+        </li>
+        <li>
+          <span className="si-num" aria-hidden="true">3</span>
+          <div>
+            <strong>Share the location with anyone who can reach them sooner.</strong>
+            {mapsUrl && <div className="si-share"><ShareLocationButton url={mapsUrl} /></div>}
+          </div>
+        </li>
+      </ol>
     </section>
   );
 }
@@ -316,16 +441,16 @@ function StateIcon({ state }) {
   return <MinusCircle size={14} aria-hidden="true" />;
 }
 
-function DoneStep({ icon: Lead, title, state, note, extra }) {
+function NoticeRow({ icon: Lead, title, state, note, extra }) {
   return (
-    <li className="step">
-      <span className={`step-icon ${stepIconTone(state)}`} aria-hidden="true"><Lead size={16} /></span>
-      <div className="grow">
-        <div className="si-step-top">
-          <span className="step-title">{title}</span>
+    <li className="si-notice">
+      <span className={`si-notice-icon ${stepIconTone(state)}`} aria-hidden="true"><Lead size={18} /></span>
+      <div className="si-notice-body">
+        <div className="si-notice-top">
+          <span className="si-notice-title">{title}</span>
           <Pill tone={state.tone}><StateIcon state={state} /> {state.label}</Pill>
         </div>
-        {note && <p className="step-note">{note}</p>}
+        {note && <p className="si-notice-note">{note}</p>}
         {extra}
       </div>
     </li>
@@ -334,35 +459,38 @@ function DoneStep({ icon: Lead, title, state, note, extra }) {
 
 function DoneCard({ incident, nowMs }) {
   const msg = messageState(incident);
-  const call = callState(incident);
+  const rawCall = callState(incident);
+  const wording = CALL_WORDING[String(incident.call_status || '').toUpperCase()] || {};
+  const call = { ...rawCall, label: wording.label || rawCall.label, note: wording.note || rawCall.note };
   const masked = safeText(incident.call_recipient_masked, '');
   const callAt = incident.call_initiated_at ? whenText(incident.call_initiated_at, nowMs) : '';
 
   const callExtra = (masked || callAt) ? (
-    <div className="si-step-extra">
+    <div className="si-notice-extra">
       {masked && <div>{`Number called: ${masked}`}</div>}
       {callAt && <div>{`Call started ${callAt}`}</div>}
     </div>
   ) : null;
 
   return (
-    <section className="card card-pad stack" aria-labelledby="si-done">
-      <h2 id="si-done">What GuardianPi has done</h2>
-      <ul className="steps" style={{ listStyle: 'none' }}>
-        <DoneStep
+    <section className="si-card" aria-labelledby="si-done">
+      <SectionTitle icon={MessageSquare} id="si-done" tone="neutral">Emergency contact alerts</SectionTitle>
+      <ul className="si-notices">
+        <NoticeRow
           icon={MessageSquare}
-          title="Text message to the emergency contact"
+          title="Text message"
           state={msg}
           note={plainNote(incident.sms_status_note, msg.note)}
         />
-        <DoneStep
+        <NoticeRow
           icon={PhoneCall}
-          title="Phone call to the emergency contact"
+          title="Phone call"
           state={call}
           note={plainNote(incident.call_status_note, call.note)}
           extra={callExtra}
         />
       </ul>
+      <p className="si-fine">Sent by the rider&rsquo;s GuardianPi to the emergency contact. This does not mean emergency services or hospitals were contacted.</p>
     </section>
   );
 }
@@ -370,16 +498,16 @@ function DoneCard({ incident, nowMs }) {
 function PhotosCard({ incident, images, failed, onFail, onOpen }) {
   const active = incident.status === 'ACTIVE';
   return (
-    <section className="card card-pad stack" aria-labelledby="si-photos">
-      <h2 id="si-photos">{images.length > 0 ? `Photos (${images.length})` : 'Photos'}</h2>
+    <section className="si-card" aria-labelledby="si-photos">
+      <SectionTitle icon={Camera} id="si-photos" tone="neutral">{images.length > 0 ? `Accident photos (${images.length})` : 'Accident photos'}</SectionTitle>
       {images.length === 0 ? (
-        <div>
+        <div className="si-stack">
           <p>No photos arrived.</p>
-          {active && <p className="hint">New photos appear here automatically.</p>}
+          {active && <p className="si-muted">New photos appear here automatically.</p>}
         </div>
       ) : (
         <>
-          <ul className="photos" style={{ listStyle: 'none' }}>
+          <ul className="si-photos">
             {images.map((img, idx) => {
               const key = img?.id ?? idx;
               const broken = Boolean(failed[key]) || !img?.url;
@@ -387,14 +515,14 @@ function PhotosCard({ incident, images, failed, onFail, onOpen }) {
               return (
                 <li key={key}>
                   {broken ? (
-                    <div className="photo photo-missing si-photo-fail">
+                    <div className="si-photo si-photo-fail">
                       <ImageOff size={22} aria-hidden="true" />
                       <span>Photo {idx + 1} could not be loaded</span>
                     </div>
                   ) : (
                     <button
                       type="button"
-                      className="photo"
+                      className="si-photo"
                       onClick={() => onOpen(img)}
                       aria-label={taken ? `Open photo ${idx + 1}, taken at ${taken}` : `Open photo ${idx + 1}`}
                     >
@@ -405,14 +533,14 @@ function PhotosCard({ incident, images, failed, onFail, onOpen }) {
                         decoding="async"
                         onError={() => onFail(key)}
                       />
-                      <span className="photo-n" aria-hidden="true">{idx + 1}</span>
+                      <span className="si-photo-n" aria-hidden="true">{idx + 1}</span>
                     </button>
                   )}
                 </li>
               );
             })}
           </ul>
-          <p className="hint">Tap a photo to see it larger.</p>
+          <p className="si-fine">Tap a photo to see it larger. Captured by the bike unit when the impact was detected. Informational only, not certified forensic evidence.</p>
         </>
       )}
     </section>
@@ -421,25 +549,22 @@ function PhotosCard({ incident, images, failed, onFail, onOpen }) {
 
 function HospitalsCard({ incident, hasCoords, hospitalsData, hospitalsLoading, onRefreshHospitals }) {
   return (
-    <section className="card card-pad stack si-hospitals" aria-labelledby="si-hosp">
-      <h2 id="si-hosp">Nearby hospitals</h2>
+    <section className="si-card" aria-labelledby="si-hosp">
+      <SectionTitle icon={Hospital} id="si-hosp" tone="neutral">Nearby hospitals</SectionTitle>
       <SharedIncidentErrorBoundary
         inline
         fallbackTitle="Hospitals could not be shown"
         fallbackMessage="The rest of this page still works."
       >
         {hasCoords ? (
-          <HospitalPanel
-            bare
-            hospitalsData={hospitalsData}
+          <SharedHospitals
+            data={hospitalsData}
             loading={hospitalsLoading}
-            accident={incident}
-            latitude={incident.latitude}
-            longitude={incident.longitude}
+            incident={incident}
             onRefresh={onRefreshHospitals}
           />
         ) : (
-          <p className="hint">Hospitals cannot be looked up because there is no GPS position for this incident.</p>
+          <p className="si-muted">Hospitals cannot be looked up because there is no GPS position for this incident.</p>
         )}
       </SharedIncidentErrorBoundary>
     </section>
@@ -452,19 +577,13 @@ function roundedMetric(value, unit) {
 }
 
 function DetailsBlock({ incident, nowMs }) {
-  const accuracy =
-    incident.location_accuracy_m != null && incident.location_accuracy_m !== '' && Number.isFinite(Number(incident.location_accuracy_m))
-      ? `About ${Math.round(Number(incident.location_accuracy_m))} m`
-      : null;
-
   const rows = [
     ['Peak impact', fmtG(incident.accel_g)],
-    ['Spin rate', roundedMetric(incident.gyro_dps, ' degrees per second')],
-    ['Lean angle', roundedMetric(incident.tilt_deg, '°')],
+    ['Rotation rate', roundedMetric(incident.gyro_dps, ' degrees per second')],
+    ['Estimated tilt', roundedMetric(incident.tilt_deg, '° from the recorded baseline')],
     ['Sudden change', fmtG(incident.impact_delta_g)],
     ['What triggered it', triggerWords(incident.trigger_reason)],
     ['Sensor', sourceWords(incident.sensor_data_source)],
-    ['GPS accuracy', accuracy],
     ['GPS position recorded', incident.location_timestamp ? whenText(incident.location_timestamp, nowMs) : null],
     ['Crash recorded', incident.timestamp ? whenText(incident.timestamp, nowMs) : null]
   ].filter(([, value]) => value);
@@ -472,37 +591,42 @@ function DetailsBlock({ incident, nowMs }) {
   if (rows.length === 0) return null;
 
   return (
-    <details className="more">
+    <details className="si-more">
       <summary>More details</summary>
-      <div className="more-body">
-        <dl className="kv">
+      <div className="si-more-body">
+        <dl className="si-kv">
           {rows.map(([label, value]) => (
             <React.Fragment key={label}>
               <dt>{label}</dt>
-              <dd className="num">{value}</dd>
+              <dd>{value}</dd>
             </React.Fragment>
           ))}
         </dl>
+        <p className="si-fine">Sensor values are informational, not certified forensic evidence.</p>
       </div>
     </details>
   );
 }
 
 const ERROR_ICONS = { expired: Clock, revoked: Link2Off, invalid: Link2Off, cancelled: MinusCircle, network: WifiOff, rate: Clock };
+const ERROR_TONES = { expired: 'warn', rate: 'warn', network: 'warn', error: 'warn', revoked: 'neutral', invalid: 'neutral', cancelled: 'neutral' };
 
 function ErrorCard({ errorState, onRetryIncident }) {
   const kind = errorState.kind || 'error';
   const Icon = ERROR_ICONS[kind] || AlertTriangle;
-  const toneClass = kind === 'cancelled' ? 'si-neutral' : '';
+  const tone = ERROR_TONES[kind] || 'warn';
   return (
-    <section className="card si-error" role={kind === 'cancelled' ? 'status' : 'alert'} aria-labelledby="si-error-title">
-      <span className={`si-error-icon ${toneClass}`} aria-hidden="true"><Icon size={24} /></span>
+    <section className="si-error" role={kind === 'cancelled' ? 'status' : 'alert'} aria-labelledby="si-error-title">
+      <span className={`si-error-icon ${tone}`} aria-hidden="true"><Icon size={26} /></span>
       <h1 id="si-error-title">{safeText(errorState.title, 'This link is not working')}</h1>
       <p>{safeText(errorState.message, 'Ask the sender for a new link.')}</p>
       {errorState.retryable && onRetryIncident && (
         <button type="button" className="btn btn-primary btn-lg" onClick={onRetryIncident}>
           <RefreshCw size={18} aria-hidden="true" /> Try again
         </button>
+      )}
+      {kind !== 'cancelled' && (
+        <p className="si-urgent">If someone may need urgent help, call the rider or your local emergency number.</p>
       )}
     </section>
   );
@@ -541,71 +665,87 @@ export function SharedIncidentContent({
 
   const expiry = showIncident ? expiryText(incident.expires_at, nowMs) : '';
   const markFailed = useCallback((key) => setFailedImages((prev) => ({ ...prev, [key]: true })), []);
+  const closeViewer = useCallback(() => setLightboxImage(null), []);
 
   return (
     <div className="si-page">
-      <header className="si-header">
-        <div className="si-header-inner"><Brand /></div>
-      </header>
+      <ViewerHeader />
 
-      <main className="si-main" id="main" aria-busy={showLoading}>
+      <main className={`si-main${showIncident ? '' : ' si-main-narrow'}`} id="main" aria-busy={showLoading}>
         {showLoading && (
-          <div className="si-center" role="status">
-            <div>
-              <Loader2 size={32} className="spin" aria-hidden="true" />
-              <h1>Opening incident…</h1>
-            </div>
+          <div className="si-loading" role="status">
+            <Loader2 size={30} className="spin" aria-hidden="true" />
+            <h1>Opening incident…</h1>
+            <p>Getting the latest information.</p>
+            <div className="si-skel" aria-hidden="true"><i /><i /><i /></div>
           </div>
         )}
 
-        {showError && <ErrorCard errorState={errorState} onRetryIncident={onRetryIncident} />}
+        {showError && (
+          <>
+            <ErrorCard errorState={errorState} onRetryIncident={onRetryIncident} />
+            <ErrorFooter />
+          </>
+        )}
 
         {showIncident && (
           <>
             <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</p>
 
             {isDemo(incident) && (
-              <Banner tone="" className="si-banner-demo">
-                <strong>This is a demo.</strong> It is not a real crash.
+              <Banner tone="">
+                <strong>This is a demo.</strong> It is not a real accident.
               </Banner>
             )}
 
             {refreshFailed && (
-              <Banner tone="warn">Could not update. Showing the last information received.</Banner>
+              <Banner tone="warn">
+                <span role="status">Could not update. Showing the last information received.</span>
+              </Banner>
             )}
 
             <StatusCard incident={incident} nowMs={nowMs} />
-            <WhereCard incident={incident} nowMs={nowMs} />
-            <DoneCard incident={incident} nowMs={nowMs} />
-            <PhotosCard
-              incident={incident}
-              images={images}
-              failed={failedImages}
-              onFail={markFailed}
-              onOpen={setLightboxImage}
-            />
-            <HospitalsCard
-              incident={incident}
-              hasCoords={hasCoords}
-              hospitalsData={hospitalsData}
-              hospitalsLoading={hospitalsLoading}
-              onRefreshHospitals={onRefreshHospitals}
-            />
-            <DetailsBlock incident={incident} nowMs={nowMs} />
 
-            <footer className="si-footer">
+            <div className="si-grid">
+              <div className="si-col">
+                <WhereCard incident={incident} nowMs={nowMs} />
+                {active && <GuidanceCard incident={incident} />}
+                <DoneCard incident={incident} nowMs={nowMs} />
+              </div>
+              <div className="si-col">
+                <HospitalsCard
+                  incident={incident}
+                  hasCoords={hasCoords}
+                  hospitalsData={hospitalsData}
+                  hospitalsLoading={hospitalsLoading}
+                  onRefreshHospitals={onRefreshHospitals}
+                />
+                <PhotosCard
+                  incident={incident}
+                  images={images}
+                  failed={failedImages}
+                  onFail={markFailed}
+                  onOpen={setLightboxImage}
+                />
+                <DetailsBlock incident={incident} nowMs={nowMs} />
+              </div>
+            </div>
+
+            <footer className="si-footer si-footer-brand">
+              <span className="si-rule" aria-hidden="true" />
               {expiry && <span>{expiry}</span>}
-              {active && <span>Page updates automatically.</span>}
+              {active && <span>This page updates automatically.</span>}
+              <span>GuardianPi · Intelligent Motorcycle Safety &amp; Emergency Response</span>
             </footer>
           </>
         )}
       </main>
 
-      <ImageLightbox
+      <PhotoViewer
         image={lightboxImage}
-        imagesList={images}
-        onClose={() => setLightboxImage(null)}
-        onNavigate={(next) => setLightboxImage(next)}
+        images={images}
+        onClose={closeViewer}
+        onNavigate={setLightboxImage}
       />
     </div>
   );
@@ -616,8 +756,8 @@ export function SharedIncidentContent({
 /* ------------------------------------------------------------------ */
 
 const ERROR_COPY = {
-  expired: { kind: 'expired', title: 'This link has expired', message: 'Ask the sender for a new one.', retryable: false },
-  revoked: { kind: 'revoked', title: 'This link was turned off', message: 'Ask the sender for a new one.', retryable: false },
+  expired: { kind: 'expired', title: 'This link has expired', message: 'Incident links stop working after a set time. Ask the sender for a new link.', retryable: false },
+  revoked: { kind: 'revoked', title: 'This link was turned off', message: 'The sender switched this link off. Ask them for a new one.', retryable: false },
   cancelled: { kind: 'cancelled', title: 'Cancelled as a false alarm', message: 'No help was requested.', retryable: false },
   invalid: { kind: 'invalid', title: 'This link is not valid', message: 'Check that you opened the whole link from the text message.', retryable: false },
   rate: { kind: 'rate', title: 'Too many tries', message: 'Wait a minute, then try again.', retryable: true },
@@ -660,7 +800,14 @@ function SharedIncidentContainer({ token }) {
     meta.name = 'robots';
     meta.content = 'noindex, nofollow';
     document.head.appendChild(meta);
-    return () => { meta.remove(); };
+    // Match the phone's browser bar to the graphite header.
+    const theme = document.querySelector('meta[name="theme-color"]');
+    const prevTheme = theme?.getAttribute('content');
+    theme?.setAttribute('content', '#17212e');
+    return () => {
+      meta.remove();
+      if (theme && prevTheme != null) theme.setAttribute('content', prevTheme);
+    };
   }, []);
 
   // First load, and manual retry.

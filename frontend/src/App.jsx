@@ -1,26 +1,26 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef, useCallback } from 'react';
 import Sidebar from './components/Sidebar';
 import AppHeader from './components/AppHeader';
 import EmergencyAlertModal from './components/EmergencyAlertModal';
 import SimulationModal from './components/SimulationModal';
 import ImageLightbox from './components/ImageLightbox';
-import PrintHost from './components/evidence/PrintHost';
+const PrintHost = lazy(() => import('./components/evidence/PrintHost'));
 import { ToastProvider } from './components/Toasts';
 import { useToast } from './components/useToast';
 import { NAV, pageFromLocation } from './components/nav';
 import { evaluateLiveDeviceSnapshot } from './utils/formatters';
 import { isDemo } from './utils/labels';
-import OverviewPage from './pages/OverviewPage';
-import EmergencyPage from './pages/EmergencyPage';
-import BlackBoxPage from './pages/BlackBoxPage';
-import HistoryPage from './pages/HistoryPage';
-import DevicesPage from './pages/DevicesPage';
-import ActivityPage from './pages/ActivityPage';
-import AboutPage from './pages/AboutPage';
-import LocationCompanionPage from './pages/LocationCompanionPage';
-import SharedIncidentPage from './pages/SharedIncidentPage';
-import LoginPage from './pages/LoginPage';
-import UnauthorizedPage from './pages/UnauthorizedPage';
+const OverviewPage = lazy(() => import('./pages/OverviewPage'));
+const EmergencyPage = lazy(() => import('./pages/EmergencyPage'));
+const BlackBoxPage = lazy(() => import('./pages/BlackBoxPage'));
+const HistoryPage = lazy(() => import('./pages/HistoryPage'));
+const DevicesPage = lazy(() => import('./pages/DevicesPage'));
+const ActivityPage = lazy(() => import('./pages/ActivityPage'));
+const AboutPage = lazy(() => import('./pages/AboutPage'));
+const LocationCompanionPage = lazy(() => import('./pages/LocationCompanionPage'));
+const SharedIncidentPage = lazy(() => import('./pages/SharedIncidentPage'));
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const UnauthorizedPage = lazy(() => import('./pages/UnauthorizedPage'));
 import {
   fetchStats, fetchAccidents, fetchLogs, fetchAuthSession, logoutOperator, setUnauthorizedHandler,
   cancelAccidentAlert, sendSosImmediately, acknowledgeAccident, assistanceArranged, resolveAccident, rotateLocationToken
@@ -66,12 +66,16 @@ function syncLabel(stats, backendOnline, nowMs) {
   return sec < 5 ? 'synced now' : `synced ${sec}s ago`;
 }
 
+function PageLoading() {
+  return <div className="center-page muted" role="status" aria-live="polite">Loading…</div>;
+}
+
 export default function App() {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
   const shared = pathname.match(/^\/i\/([^/]+)\/?$/);
 
-  if (shared) return <SharedIncidentPage token={shared[1]} />;
-  if (pathname === '/location-companion') return <LocationCompanionPage />;
+  if (shared) return <Suspense fallback={<PageLoading />}><SharedIncidentPage token={shared[1]} /></Suspense>;
+  if (pathname === '/location-companion') return <Suspense fallback={<PageLoading />}><LocationCompanionPage /></Suspense>;
 
   return (
     <ToastProvider>
@@ -267,23 +271,27 @@ function CommandCentre({ initialPath = '/', initialSearch = '' }) {
 
   if (showUnauthorized && !authSession?.authenticated) {
     return (
-      <UnauthorizedPage
-        message={authNotice.text}
-        onGoToLogin={() => { setShowUnauthorized(false); setLoginRequested(true); window.history.replaceState({}, '', '/login'); }}
-      />
+      <Suspense fallback={<PageLoading />}>
+        <UnauthorizedPage
+          message={authNotice.text}
+          onGoToLogin={() => { setShowUnauthorized(false); setLoginRequested(true); window.history.replaceState({}, '', '/login'); }}
+        />
+      </Suspense>
     );
   }
 
   if (requiresLogin && !authSession?.authenticated) {
     return (
-      <LoginPage
-        setupRequired={Boolean(authSession?.setup_required)}
-        remoteMode={Boolean(authSession?.remote_mode)}
-        noticeReason={authNotice.reason}
-        noticeText={authNotice.text}
-        onLoginSuccess={onLoginSuccess}
-        onSetupCompleted={onLoginSuccess}
-      />
+      <Suspense fallback={<PageLoading />}>
+        <LoginPage
+          setupRequired={Boolean(authSession?.setup_required)}
+          remoteMode={Boolean(authSession?.remote_mode)}
+          noticeReason={authNotice.reason}
+          noticeText={authNotice.text}
+          onLoginSuccess={onLoginSuccess}
+          onSetupCompleted={onLoginSuccess}
+        />
+      </Suspense>
     );
   }
 
@@ -387,7 +395,9 @@ function CommandCentre({ initialPath = '/', initialSearch = '' }) {
 
         <main className="content">
           <div key={page} className="page-key">
-            <Page ctx={ctx} />
+            <Suspense fallback={<div className="stack" aria-busy="true"><div className="skeleton" style={{ height: 36, width: 260 }} /><div className="skeleton" style={{ height: 120 }} /><div className="skeleton" style={{ height: 280 }} /></div>}>
+              <Page ctx={ctx} />
+            </Suspense>
           </div>
         </main>
       </div>
@@ -405,7 +415,11 @@ function CommandCentre({ initialPath = '/', initialSearch = '' }) {
       )}
 
       <SimulationModal isOpen={demoOpen} onClose={() => setDemoOpen(false)} onSimulationSuccess={() => refresh(true)} />
-      {printId != null && <PrintHost accidentId={printId} onDone={() => setPrintId(null)} />}
+      {printId != null && (
+        <Suspense fallback={null}>
+          <PrintHost accidentId={printId} onDone={() => setPrintId(null)} />
+        </Suspense>
+      )}
     </div>
   );
 }

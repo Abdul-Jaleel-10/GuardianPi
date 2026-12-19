@@ -1,0 +1,76 @@
+/* Printable A4 accident report. Prefix: rp-. Invisible on screen; shown only while body.printing-report is set. */
+
+.rp-root {
+  position: fixed; left: -10000px; top: 0; width: 210mm; background: #fff; color: var(--text);
+  pointer-events: none; z-index: -1;
+}
+
+.rp {
+  width: 182mm; margin: 0 auto; font-family: var(--font); font-size: 9.5pt; line-height: 1.45; color: var(--text);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.rp-mono { font-family: var(--mono); font-size: 0.93em; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.rp-nowrap { white-space: nowrap; }
+.rp-r { text-align: right; }
+
+.rp-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 5mm; }
+.rp-head .wordmark-name { font-size: 15pt; }
+.rp-head .wordmark-ver { color: var(--text-3); border-color: var(--line-strong); }
+.rp-head-meta { text-align: right; font-size: 8pt; color: var(--text-3); line-height: 1.5; }
+.rp-kicker { font-size: 7.5pt; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
+.rp-head-meta .rp-kicker { color: var(--brass-ink); }
+.rp-rule { height: 0; border-top: 1.2pt solid var(--brass); margin-bottom: 7mm; }
+
+.rp-title { margin-bottom: 7mm; break-inside: avoid; }
+.rp-title h1 { font-size: 21pt; font-weight: 500; letter-spacing: -0.035em; line-height: 1.15; margin: 1mm 0 1.5mm; overflow-wrap: anywhere; }
+.rp-title p { font-size: 10pt; color: var(--text-2); }
+.rp-tags { display: flex; flex-wrap: wrap; gap: 2mm; margin-top: 3mm; }
+.rp-tags span { font-size: 8pt; font-weight: 650; padding: 0.6mm 2.6mm; border: 0.6pt solid var(--line-strong); border-radius: 10mm; color: var(--text-2); }
+
+.rp-section { margin-bottom: 7mm; }
+.rp-section h2 { display: flex; align-items: baseline; gap: 3mm; font-size: 11pt; font-weight: 700; letter-spacing: -0.01em; padding-bottom: 1.6mm; margin-bottom: 3mm; border-bottom: 0.6pt solid var(--line-strong); break-after: avoid; }
+.rp-n { font-family: var(--mono); font-size: 8pt; font-weight: 500; color: var(--brass-ink); }
+
+.rp table { width: 100%; border-collapse: collapse; }
+.rp th, .rp td { text-align: left; vertical-align: top; padding: 1.7mm 2.4mm; overflow-wrap: anywhere; }
+.rp tr { break-inside: avoid; }
+.rp thead { display: table-header-group; }
+
+.rp-kv th { width: 42mm; font-weight: 600; color: var(--text-3); font-size: 8.5pt; padding-left: 0; }
+.rp-kv td { color: var(--text); }
+.rp-kv tr + tr th, .rp-kv tr + tr td { border-top: 0.4pt solid var(--line); }
+
+.rp-grid { border: 0.6pt solid var(--line-strong); }
+.rp-grid thead th { background: var(--surface-3); font-size: 8pt; font-weight: 700; color: var(--text-2); border-bottom: 0.6pt solid var(--line-strong); }
+.rp-grid tbody th { font-weight: 600; width: 46mm; }
+.rp-grid tbody tr + tr th, .rp-grid tbody tr + tr td { border-top: 0.4pt solid var(--line); }
+.rp-grid td { font-size: 9pt; }
+.rp-timeline td:first-child { width: 36mm; font-size: 8pt; }
+.rp-timeline td:nth-child(2) { width: 42mm; font-weight: 600; }
+.rp-timeline td:nth-child(3) { color: var(--text-2); font-size: 8.5pt; }
+
+.rp-comm td:nth-child(2) { width: 30mm; white-space: nowrap; }
+.rp-note { font-size: 8.5pt; color: var(--text-3); margin-top: 2mm; }
+.rp-notes-body { font-size: 9.5pt; border-left: 1.5pt solid var(--brass); padding-left: 3mm; overflow-wrap: anywhere; }
+
+.rp-frames { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm 4mm; }
+.rp-frame { break-inside: avoid; margin: 0; min-width: 0; }
+.rp-frame-box { width: 100%; aspect-ratio: 4 / 3; background: var(--graphite); border: 0.6pt solid var(--graphite-3); display: grid; place-items: center; overflow: hidden; }
+.rp-frame-box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.rp-frame-box.empty { background: var(--surface-2); border: 0.6pt dashed var(--line-strong); }
+.rp-frame-box.empty span { font-size: 8pt; color: var(--text-3); text-align: center; padding: 2mm; }
+.rp-frame figcaption { display: flex; flex-direction: column; gap: 0.4mm; font-size: 7.5pt; color: var(--text-3); margin-top: 1.4mm; }
+.rp-frame figcaption b { color: var(--text); font-size: 8pt; }
+.rp-file { font-size: 6.5pt; overflow-wrap: anywhere; }
+
+.rp-foot { margin-top: 8mm; padding-top: 3mm; border-top: 0.6pt solid var(--line-strong); font-size: 8pt; color: var(--text-3); break-inside: avoid; }
+.rp-foot p + p { margin-top: 1mm; }
+.rp-foot b { color: var(--text-2); }
+
+@media print {
+  @page { size: A4; margin: 14mm 14mm 16mm; }
+  html, body { background: #fff !important; }
+  body.printing-report > *:not(.rp-root) { display: none !important; }
+  body.printing-report .rp-root { position: static; left: auto; width: auto; z-index: auto; display: block !important; pointer-events: auto; }
+  body.printing-report .rp { margin: 0; width: auto; }
+}

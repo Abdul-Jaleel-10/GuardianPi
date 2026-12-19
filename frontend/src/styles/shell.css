@@ -109,3 +109,9 @@ a.chip:hover, button.chip:hover { background: var(--surface-2); text-decoration:
 @media (max-width: 1280px) {
   .crumbs .crumb-parent { display: none; }
 }
+.crumbs b { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 760px) {
+  /* Healthy connectivity is shown in the drawer; the header only interrupts for problems. */
+  .header-end .chip.ok, .header-end .chip.off { display: none; }
+  .header-end { gap: 6px; }
+}

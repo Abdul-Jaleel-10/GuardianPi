@@ -1,5 +1,6 @@
 import React from 'react';
-import AppHeader from './AppHeader';
+import { LogoMark } from './Brand';
+import MotorcycleArt from './MotorcycleArt';
 import ConnectionForm from './ConnectionForm';
 
 export default function SetupView({
@@ -13,13 +14,24 @@ export default function SetupView({
   pairMessage
 }) {
   return (
-    <div className="app">
-      <AppHeader chip={null} />
+    <div className="app app-setup">
+      <header className="splash">
+        <LogoMark size={64} tone="light" />
+        <p className="splash-name">
+          Guardian<b>Pi</b>
+        </p>
+        <p className="splash-sub">Intelligent Motorcycle Safety &amp; Emergency Response</p>
+        <p className="splash-tag">Every Ride. Protected.</p>
+        <MotorcycleArt tone="dark" className="splash-art" />
+      </header>
+
       <main className="page" aria-labelledby="setup-title">
-        <h1 id="setup-title" className="page-title">
-          Set up GuardianPi
-        </h1>
-        <p className="lead">Connect this phone once. After that, protection runs on its own.</p>
+        <div>
+          <h1 id="setup-title" className="page-title">
+            Pair this phone
+          </h1>
+          <p className="lead">Connect once. After that, safety monitoring runs on its own.</p>
+        </div>
 
         <ol className="steps">
           <li>
@@ -38,7 +50,7 @@ export default function SetupView({
           </p>
         )}
 
-        <section className="section" aria-label="Connection">
+        <section className="card" aria-label="Connection">
           <ConnectionForm
             idPrefix="setup"
             urlInput={urlInput}
@@ -51,6 +63,11 @@ export default function SetupView({
             pairMessage={pairMessage}
           />
         </section>
+
+        <p className="quiet">
+          <span className="quiet-rule" aria-hidden="true" />
+          Please don&apos;t use this app while riding.
+        </p>
       </main>
     </div>
   );

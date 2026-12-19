@@ -1,38 +1,56 @@
 import React from 'react';
 import {
-  ShieldCheck,
-  ShieldOff,
-  CloudOff,
-  LoaderCircle,
-  MapPin,
+  Crosshair,
+  Satellite,
+  RefreshCw,
+  Radio,
+  Link2,
   UserRound,
   PhoneCall,
+  Square,
   ChevronRight,
   TriangleAlert,
-  CircleCheck
+  CircleCheck,
+  CircleAlert,
+  CircleHelp,
+  Minus,
+  Info
 } from 'lucide-react';
-import { callEventSentence, formatMasked } from '../utils/plainLanguage';
+import MonitorRing from './MonitorRing';
+import { callEventSentence } from '../utils/plainLanguage';
 
-const HERO_ICON = {
-  ok: ShieldCheck,
-  off: ShieldOff,
-  offline: CloudOff,
-  busy: LoaderCircle
+const ROW_ICON = {
+  gps: Satellite,
+  accuracy: Crosshair,
+  sync: RefreshCw,
+  gateway: Radio,
+  pairing: Link2,
+  contact: UserRound,
+  call: PhoneCall
 };
 
-function Row({ Icon, label, value, onClick }) {
+const TONE_ICON = {
+  ok: CircleCheck,
+  warn: TriangleAlert,
+  danger: CircleAlert,
+  unknown: CircleHelp,
+  neutral: Minus
+};
+
+function StatusRow({ row }) {
+  const RowIcon = ROW_ICON[row.icon] || Info;
+  const ToneIcon = TONE_ICON[row.tone] || Minus;
   return (
-    <li>
-      <button type="button" className="row" onClick={onClick}>
-        <span className="row-icon" aria-hidden="true">
-          <Icon size={22} />
-        </span>
-        <span className="row-text">
-          <span className="row-label">{label}</span>
-          <span className="row-value">{value}</span>
-        </span>
-        <ChevronRight size={20} className="row-chevron" aria-hidden="true" />
-      </button>
+    <li className={`srow t-${row.tone}`}>
+      <span className="srow-icon" aria-hidden="true">
+        <RowIcon size={20} />
+      </span>
+      <span className="srow-text">
+        <span className="srow-label">{row.label}</span>
+        <span className={`srow-value${row.mono ? ' mono' : ''}`}>{row.value}</span>
+        {row.meta && <span className={`srow-meta${row.metaMono ? ' mono' : ''}`}>{row.meta}</span>}
+      </span>
+      <ToneIcon size={20} className="srow-tone" aria-hidden="true" />
     </li>
   );
 }
@@ -40,38 +58,45 @@ function Row({ Icon, label, value, onClick }) {
 export default function StatusView({
   hero,
   onHeroAction,
-  locationValue,
-  contactValue,
-  callValue,
+  groups,
   onJump,
   lastCallEvent,
   notices,
   monitoring,
   onStop
 }) {
-  const HeroIcon = HERO_ICON[hero.icon] || ShieldOff;
   const eventText = callEventSentence(lastCallEvent);
 
   return (
     <div className="page">
-      <h1 className="sr-only">Status</h1>
+      <h1 className="sr-only">Monitor</h1>
 
-      <section
-        className={`hero hero-${hero.tone}`}
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-      >
-        <span className="hero-icon" aria-hidden="true">
-          <HeroIcon size={40} className={hero.icon === 'busy' ? 'spin' : undefined} />
-        </span>
-        <h2 className="hero-headline">{hero.headline}</h2>
-        <p className="hero-sentence">{hero.sentence}</p>
-        {hero.action && (
-          <button type="button" className="btn btn-primary btn-block" onClick={() => onHeroAction(hero.action.key)}>
-            {hero.action.label}
-          </button>
-        )}
+      <section className={`monitor tone-${hero.tone}`} aria-label="Safety monitoring">
+        <MonitorRing tone={hero.tone} icon={hero.icon} />
+        <div role="status" aria-live="polite" aria-atomic="true" className="monitor-text">
+          <p className={`eyebrow${monitoring ? ' on' : ''}`}>
+            {monitoring ? 'Safety monitoring is on' : 'Safety monitoring is off'}
+          </p>
+          <h2 className="monitor-headline">{hero.headline}</h2>
+          <p className="monitor-sentence">{hero.sentence}</p>
+        </div>
+        <div className="monitor-actions">
+          {hero.action && (
+            <button
+              type="button"
+              className="btn btn-primary btn-lg btn-block"
+              onClick={() => onHeroAction(hero.action.key)}
+            >
+              {hero.action.label}
+            </button>
+          )}
+          {monitoring && (
+            <button type="button" className="btn btn-secondary btn-lg btn-block" onClick={onStop}>
+              <Square size={16} fill="currentColor" aria-hidden="true" />
+              Stop Safety Monitoring
+            </button>
+          )}
+        </div>
       </section>
 
       {notices.length > 0 && (
@@ -85,16 +110,22 @@ export default function StatusView({
         </div>
       )}
 
-      <ul className="rows" aria-label="Summary">
-        <Row Icon={MapPin} label="Location" value={locationValue} onClick={() => onJump('section-location')} />
-        <Row
-          Icon={UserRound}
-          label="Emergency contact"
-          value={formatMasked(contactValue) || 'Not set'}
-          onClick={() => onJump('section-call')}
-        />
-        <Row Icon={PhoneCall} label="Emergency call" value={callValue} onClick={() => onJump('section-call')} />
-      </ul>
+      {groups.map((g) => (
+        <section key={g.key} className="group" aria-labelledby={`g-${g.key}`}>
+          <div className="group-head">
+            <h2 id={`g-${g.key}`}>{g.title}</h2>
+            <button type="button" className="group-link" onClick={() => onJump(g.section)}>
+              Manage
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </div>
+          <ul className="srows">
+            {g.rows.map((r) => (
+              <StatusRow key={r.key} row={r} />
+            ))}
+          </ul>
+        </section>
+      ))}
 
       {eventText && (
         <p className="event">
@@ -103,11 +134,10 @@ export default function StatusView({
         </p>
       )}
 
-      {monitoring && (
-        <button type="button" className="btn btn-text btn-block" onClick={onStop}>
-          Stop protection
-        </button>
-      )}
+      <p className="quiet">
+        <span className="quiet-rule" aria-hidden="true" />
+        Please don&apos;t use this app while riding. Monitoring keeps working in the background.
+      </p>
     </div>
   );
 }

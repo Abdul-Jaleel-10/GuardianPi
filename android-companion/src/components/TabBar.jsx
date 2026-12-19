@@ -1,9 +1,9 @@
 import React from 'react';
-import { ShieldCheck, Settings } from 'lucide-react';
+import { Gauge, SlidersHorizontal } from 'lucide-react';
 
 const TABS = [
-  { id: 'status', label: 'Status', Icon: ShieldCheck },
-  { id: 'settings', label: 'Settings', Icon: Settings }
+  { id: 'status', label: 'Monitor', Icon: Gauge },
+  { id: 'settings', label: 'Settings', Icon: SlidersHorizontal }
 ];
 
 export default function TabBar({ view, onChange }) {

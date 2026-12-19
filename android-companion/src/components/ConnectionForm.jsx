@@ -22,6 +22,7 @@ export default function ConnectionForm({
         <input
           id={urlId}
           type="url"
+          className="mono"
           inputMode="url"
           autoComplete="off"
           autoCapitalize="none"
@@ -41,6 +42,7 @@ export default function ConnectionForm({
         <input
           id={tokenId}
           type="text"
+          className="mono"
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}

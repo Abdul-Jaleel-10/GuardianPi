@@ -257,6 +257,8 @@ test('LoginPage and UnauthorizedPage render authentication, session expiry, and 
     );
     assert.ok(remoteSetupHtml.includes('first account has to be created on the computer'));
     assert.ok(remoteSetupHtml.includes('python server.py --setup-user'));
+    assert.ok(remoteSetupHtml.includes('Every Ride. Protected.'));
+    assert.ok(!remoteSetupHtml.includes('type="password"'), 'no password field while remote setup is pending');
 
     const expiredLoginHtml = renderToStaticMarkup(
       React.createElement(LoginPage, {
@@ -267,6 +269,8 @@ test('LoginPage and UnauthorizedPage render authentication, session expiry, and 
     );
     assert.ok(expiredLoginHtml.includes('Your session ended'));
     assert.ok(expiredLoginHtml.includes('Sign in'));
+    assert.ok(expiredLoginHtml.includes('aria-label="Show password"'));
+    assert.equal((expiredLoginHtml.match(/<h1[ >]/g) || []).length, 1, 'exactly one h1');
 
     const unauthHtml = renderToStaticMarkup(
       React.createElement(UnauthorizedPage, {
@@ -281,8 +285,8 @@ test('LoginPage and UnauthorizedPage render authentication, session expiry, and 
 test('evaluateLiveDeviceSnapshot, Setup and Live pages flag cached data honestly when backend is offline', async () => {
   await withViteSsr(async (vite) => {
     const { evaluateLiveDeviceSnapshot, getCallStatusMeta } = await vite.ssrLoadModule('/src/utils/formatters.js');
-    const { default: SetupPage } = await vite.ssrLoadModule('/src/pages/SetupPage.jsx');
-    const { default: LivePage } = await vite.ssrLoadModule('/src/pages/LivePage.jsx');
+    const { default: DevicesPage } = await vite.ssrLoadModule('/src/pages/DevicesPage.jsx');
+    const { default: OverviewPage } = await vite.ssrLoadModule('/src/pages/OverviewPage.jsx');
 
     const tapMeta = getCallStatusMeta({ call_status: 'NOTIFICATION_TAPPED' });
     assert.equal(tapMeta.label, 'Notification Tapped');
@@ -317,31 +321,31 @@ test('evaluateLiveDeviceSnapshot, Setup and Live pages flag cached data honestly
     assert.equal(offlineEval.mobAgeSeconds, 49);
     assert.equal(offlineEval.mobBadge.text, 'Last Known (Cached — Backend Offline)');
 
-    const setupOfflineHtml = renderToStaticMarkup(
-      React.createElement(SetupPage, {
-        stats: cachedStats,
-        backendOnline: false,
-        nowMs: baseNow,
-        isRemote: true
-      })
-    );
-    assert.ok(setupOfflineHtml.includes('Not checked'), 'offline state must say status is not checked');
-    assert.ok(setupOfflineHtml.includes('Unreachable'));
-    assert.ok(!setupOfflineHtml.includes('>Online<'), 'must not claim the bike is online while the server is unreachable');
+    const ctx = {
+      page: 'devices',
+      stats: cachedStats,
+      live: offlineEval,
+      loaded: true,
+      accidents: [],
+      logs: [],
+      nowMs: baseNow,
+      backendOnline: false,
+      isRemote: true,
+      busy: false,
+      testMode: null,
+      syncText: 'cached 15:00',
+      handlers: { refresh() {}, openImage() {}, printReport() {}, toast() {} },
+      selection: {},
+      go() {},
+      openIncident() {}
+    };
 
-    const liveOfflineHtml = renderToStaticMarkup(
-      React.createElement(LivePage, {
-        stats: cachedStats,
-        live: offlineEval,
-        accidents: [],
-        nowMs: baseNow,
-        selectedId: null,
-        onSelectId: () => {},
-        onOpenIncident: () => {}
-      })
-    );
-    assert.ok(liveOfflineHtml.includes('All clear'));
-    assert.ok(liveOfflineHtml.includes('Not checked'));
-    assert.ok(liveOfflineHtml.includes('Unreachable'));
+    const devicesHtml = renderToStaticMarkup(React.createElement(DevicesPage, { ctx }));
+    assert.ok(devicesHtml.includes('Unverified'), 'devices page must say the status is unverified while the backend is unreachable');
+    assert.ok(!devicesHtml.includes('Responding'), 'must not claim the backend is responding while it is unreachable');
+
+    const overviewHtml = renderToStaticMarkup(React.createElement(OverviewPage, { ctx: { ...ctx, page: 'overview' } }));
+    assert.ok(/[Cc]ached/.test(overviewHtml), 'overview must label cached data');
+    assert.ok(!overviewHtml.includes('>Connected<'), 'overview must not claim the backend is connected');
   });
 });

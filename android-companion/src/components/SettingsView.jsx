@@ -1,7 +1,28 @@
 import React from 'react';
-import { BatteryCharging, ExternalLink, PhoneCall, TriangleAlert } from 'lucide-react';
+import {
+  BatteryCharging,
+  ExternalLink,
+  Link2,
+  MapPin,
+  PhoneCall,
+  TriangleAlert,
+  Wrench
+} from 'lucide-react';
 import ConnectionForm from './ConnectionForm';
 import { formatMasked, permissionWords, simWords } from '../utils/plainLanguage';
+
+function SectionHead({ id, Icon, title }) {
+  return (
+    <div className="section-head">
+      <span className="section-icon" aria-hidden="true">
+        <Icon size={20} />
+      </span>
+      <h2 id={id} tabIndex={-1}>
+        {title}
+      </h2>
+    </div>
+  );
+}
 
 function Item({ label, value, children }) {
   return (
@@ -24,15 +45,8 @@ function Tech({ label, value }) {
   );
 }
 
-export default function SettingsView({
-  connection,
-  chipLabel,
-  location,
-  call,
-  tech
-}) {
+export default function SettingsView({ connection, chipLabel, location, call, tech }) {
   const masked = formatMasked(call.maskedContact);
-  const testCallDisabled = call.testCallDisabled;
   const locationAllowed = location.permissionState === 'granted';
 
   return (
@@ -40,7 +54,7 @@ export default function SettingsView({
       <h1 className="page-title">Settings</h1>
 
       <section className="section" id="section-connection" aria-labelledby="h-connection">
-        <h2 id="h-connection" tabIndex={-1}>Connection</h2>
+        <SectionHead id="h-connection" Icon={Link2} title="Connection and pairing" />
         <p className="section-note">
           Status: <strong>{chipLabel}</strong>
         </p>
@@ -48,20 +62,20 @@ export default function SettingsView({
       </section>
 
       <section className="section" id="section-location" aria-labelledby="h-location">
-        <h2 id="h-location" tabIndex={-1}>Location</h2>
+        <SectionHead id="h-location" Icon={MapPin} title="Location" />
         <Item label="Permission" value={permissionWords(location.permissionState)} />
         {!locationAllowed && (
           <>
             <button type="button" className="btn btn-secondary btn-block" onClick={location.onAllow}>
               Allow location
             </button>
-            <p className="hint">This also starts protection.</p>
+            <p className="hint">This also starts safety monitoring.</p>
           </>
         )}
       </section>
 
       <section className="section" id="section-call" aria-labelledby="h-call">
-        <h2 id="h-call" tabIndex={-1}>Emergency call</h2>
+        <SectionHead id="h-call" Icon={PhoneCall} title="Emergency call" />
 
         <button
           type="button"
@@ -90,23 +104,6 @@ export default function SettingsView({
         </Item>
         <Item label="SIM card" value={simWords(call.capabilities)} />
 
-        {call.nativeAndroid && (
-          <Item
-            label="Battery"
-            value={call.batteryUnrestricted ? 'Unrestricted' : 'Limited'}
-          >
-            <button type="button" className="btn btn-secondary btn-sm" onClick={call.onOpenBattery}>
-              <BatteryCharging size={18} aria-hidden="true" />
-              Battery settings
-            </button>
-          </Item>
-        )}
-        {call.nativeAndroid && (
-          <p className="hint">
-            Set GuardianPi to unrestricted so Android doesn&apos;t pause it while you ride.
-          </p>
-        )}
-
         {call.callErrorText && (
           <p className="notice danger" role="alert">
             <TriangleAlert size={20} aria-hidden="true" />
@@ -118,7 +115,7 @@ export default function SettingsView({
           <button
             type="button"
             className="btn btn-danger-outline btn-block"
-            disabled={testCallDisabled}
+            disabled={call.testCallDisabled}
             onClick={call.onOpenTestCall}
           >
             <PhoneCall size={20} aria-hidden="true" />
@@ -134,11 +131,32 @@ export default function SettingsView({
         </div>
       </section>
 
+      <section className="section" id="section-battery" aria-labelledby="h-battery">
+        <SectionHead id="h-battery" Icon={BatteryCharging} title="Battery" />
+        {call.nativeAndroid ? (
+          <>
+            <Item label="Battery use" value={call.batteryUnrestricted ? 'Unrestricted' : 'Limited'}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={call.onOpenBattery}>
+                Battery settings
+              </button>
+            </Item>
+            <p className="hint">
+              Set GuardianPi to unrestricted so Android doesn&apos;t pause it while you ride.
+            </p>
+          </>
+        ) : (
+          <p className="hint">Battery settings are available in the GuardianPi Android app.</p>
+        )}
+      </section>
+
       <details className="details">
-        <summary>Technical details</summary>
+        <summary>
+          <Wrench size={18} aria-hidden="true" />
+          Advanced technical details
+        </summary>
         <dl className="kv">
           <Tech label="Running in" value={tech.runningIn} />
-          <Tech label="Protection service" value={tech.serviceMode} />
+          <Tech label="Monitoring service" value={tech.serviceMode} />
           <Tech label="Service state" value={tech.serviceState} />
           <Tech label="Call check interval" value={tech.pollInterval} />
           <Tech label="GPS state" value={tech.gpsStatus} />

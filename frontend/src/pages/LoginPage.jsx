@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, LogIn } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Eye, EyeOff, LogIn, LoaderCircle, Info, TriangleAlert, CircleAlert, ShieldCheck } from 'lucide-react';
 import { loginOperator, setupInitialOperator } from '../services/api';
-import { Banner, Brand } from '../components/ui';
+import AuthShell from './AuthShell';
+
+const NOTICE_ICON = { warn: TriangleAlert, info: Info };
 
 export default function LoginPage({
   setupRequired = false,
@@ -17,6 +19,11 @@ export default function LoginPage({
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [capsLock, setCapsLock] = useState(false);
+  const usernameRef = useRef(null);
+  const passwordRef = useRef(null);
+  const confirmRef = useRef(null);
 
   const notice =
     noticeReason === 'SESSION_EXPIRED'
@@ -27,13 +34,26 @@ export default function LoginPage({
           ? { tone: 'warn', text: noticeText }
           : null;
 
+  const creating = setupRequired && !remoteMode;
+
+  const clearFeedback = (field) => {
+    if (error) setError('');
+    if (fieldErrors[field]) setFieldErrors((f) => ({ ...f, [field]: '' }));
+  };
+
+  /** Show one field-level message and move focus to that field. */
+  const fail = (field, text) => {
+    setError('');
+    setFieldErrors({ [field]: text });
+    ({ username: usernameRef, password: passwordRef, confirm: confirmRef })[field].current?.focus();
+  };
+
   const login = async (e) => {
     e.preventDefault();
     setError('');
-    if (!username.trim() || !password) {
-      setError('Enter your username and password.');
-      return;
-    }
+    setFieldErrors({});
+    if (!username.trim()) return fail('username', 'Enter your username.');
+    if (!password) return fail('password', 'Enter your password.');
     setBusy(true);
     try {
       const data = await loginOperator(username.trim(), password);
@@ -41,6 +61,7 @@ export default function LoginPage({
       onLoginSuccess?.(data);
     } catch (err) {
       setError(err?.message || 'Could not sign in.');
+      passwordRef.current?.focus();
     } finally {
       setBusy(false);
     }
@@ -49,9 +70,10 @@ export default function LoginPage({
   const createAccount = async (e) => {
     e.preventDefault();
     setError('');
-    if (!username.trim()) return setError('Choose a username of 3 to 32 letters, digits, dots, dashes or underscores.');
-    if (password.length < 10) return setError('Use a password of at least 10 characters.');
-    if (password !== confirm) return setError('The two passwords do not match.');
+    setFieldErrors({});
+    if (!username.trim()) return fail('username', 'Choose a username of 3 to 32 letters, digits, dots, dashes or underscores.');
+    if (password.length < 10) return fail('password', 'Use a password of at least 10 characters.');
+    if (password !== confirm) return fail('confirm', 'The two passwords do not match.');
     setBusy(true);
     try {
       await setupInitialOperator(username.trim(), password);
@@ -66,59 +88,114 @@ export default function LoginPage({
     }
   };
 
-  const creating = setupRequired && !remoteMode;
+  const remoteSetup = setupRequired && remoteMode;
+  const NoticeIcon = notice ? NOTICE_ICON[notice.tone] || Info : null;
+  const checkCaps = (e) => setCapsLock(Boolean(e.getModifierState?.('CapsLock')));
+
+  const title = remoteSetup ? 'Account setup required' : creating ? 'Create your account' : 'Sign in';
+  const lede = remoteSetup
+    ? 'Remote access opens once an operator account exists.'
+    : creating
+      ? 'This account manages GuardianPi on this computer.'
+      : 'Use the account you set up for GuardianPi.';
+
+  const describe = (field, hint) => [fieldErrors[field] ? `au-${field}-error` : '', hint].filter(Boolean).join(' ') || undefined;
 
   return (
-    <main className="center-page">
-      <div className="center-card stack">
-        <div style={{ textAlign: 'center' }}><Brand /></div>
-        <section className="card card-pad stack">
-          <div>
-            <h1 style={{ fontSize: '1.4rem' }}>{creating ? 'Create your account' : 'Sign in'}</h1>
-            <p className="muted">{creating ? 'This account manages GuardianPi on this computer.' : 'Use the account you set up for GuardianPi.'}</p>
+    <AuthShell remote={remoteMode}>
+      <header className="au-head">
+        <div className="rule-brass" aria-hidden="true" />
+        <h1>{title}</h1>
+        <p>{lede}</p>
+      </header>
+
+      {notice && (
+        <div className={`au-notice ${notice.tone}`} role="status">
+          <NoticeIcon size={18} aria-hidden="true" />
+          <span>{notice.text}</span>
+        </div>
+      )}
+      {error && (
+        <div className="au-notice bad" role="alert" id="au-form-error">
+          <CircleAlert size={18} aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {remoteSetup ? (
+        <div className="au-setup">
+          <p>The first account has to be created on the computer that runs GuardianPi, not over the internet. Run this there, then refresh this page:</p>
+          <code className="au-cmd">python server.py --setup-user</code>
+        </div>
+      ) : (
+        <form className="au-form" onSubmit={creating ? createAccount : login} noValidate aria-busy={busy}>
+          <div className="field">
+            <label className="label" htmlFor="username">Username</label>
+            <input
+              id="username" ref={usernameRef} className="input" autoComplete="username" autoCapitalize="none" spellCheck={false}
+              autoFocus value={username} readOnly={busy}
+              onChange={(e) => { setUsername(e.target.value); clearFeedback('username'); }}
+              aria-invalid={fieldErrors.username ? 'true' : undefined}
+              aria-describedby={describe('username')}
+            />
+            {fieldErrors.username && <p className="au-field-error" id="au-username-error">{fieldErrors.username}</p>}
           </div>
 
-          {notice && <Banner tone={notice.tone}>{notice.text}</Banner>}
-          {error && <Banner tone="bad">{error}</Banner>}
-
-          {setupRequired && remoteMode ? (
-            <div className="stack-sm">
-              <p>The first account has to be created on the computer that runs GuardianPi, not over the internet. Run this there, then refresh this page:</p>
-              <code style={{ padding: '10px 12px', display: 'block' }}>python server.py --setup-user</code>
-            </div>
-          ) : (
-            <form className="stack" onSubmit={creating ? createAccount : login} noValidate>
-              <div className="field">
-                <label className="label" htmlFor="username">Username</label>
-                <input id="username" className="input" autoComplete="username" autoFocus value={username} onChange={(e) => setUsername(e.target.value)} />
-              </div>
-              <div className="field">
-                <label className="label" htmlFor="password">Password</label>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    id="password" className="input" style={{ paddingRight: 44 }}
-                    type={show ? 'text' : 'password'} autoComplete={creating ? 'new-password' : 'current-password'}
-                    value={password} onChange={(e) => setPassword(e.target.value)}
-                  />
-                  <button type="button" className="btn btn-icon" style={{ position: 'absolute', right: 3, top: 3 }} onClick={() => setShow((s) => !s)} aria-label={show ? 'Hide password' : 'Show password'}>
-                    {show ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </div>
-                {creating && <span className="hint">At least 10 characters.</span>}
-              </div>
-              {creating && (
-                <div className="field">
-                  <label className="label" htmlFor="confirm">Confirm password</label>
-                  <input id="confirm" className="input" type={show ? 'text' : 'password'} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-                </div>
-              )}
-              <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={busy}>
-                <LogIn size={18} aria-hidden="true" /> {busy ? 'Please wait…' : creating ? 'Create account' : 'Sign in'}
+          <div className="field">
+            <label className="label" htmlFor="password">Password</label>
+            <div className="au-pw">
+              <input
+                id="password" ref={passwordRef} className="input"
+                type={show ? 'text' : 'password'} autoComplete={creating ? 'new-password' : 'current-password'}
+                value={password} readOnly={busy}
+                onChange={(e) => { setPassword(e.target.value); clearFeedback('password'); }}
+                onKeyUp={checkCaps} onKeyDown={checkCaps} onBlur={() => setCapsLock(false)}
+                aria-invalid={fieldErrors.password || (error && !creating) ? 'true' : undefined}
+                aria-describedby={describe('password', [creating ? 'au-password-hint' : '', error && !creating ? 'au-form-error' : ''].filter(Boolean).join(' '))}
+              />
+              <button
+                type="button" className="au-pw-toggle" onClick={() => setShow((s) => !s)}
+                aria-label="Show password" aria-pressed={show} title={show ? 'Hide password' : 'Show password'}
+              >
+                {show ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
               </button>
-            </form>
+            </div>
+            {fieldErrors.password && <p className="au-field-error" id="au-password-error">{fieldErrors.password}</p>}
+            {creating && <p className="hint" id="au-password-hint">At least 10 characters.</p>}
+            {capsLock && <p className="au-caps" role="status">Caps Lock is on.</p>}
+          </div>
+
+          {creating && (
+            <div className="field">
+              <label className="label" htmlFor="confirm">Confirm password</label>
+              <input
+                id="confirm" ref={confirmRef} className="input" type={show ? 'text' : 'password'} autoComplete="new-password"
+                value={confirm} readOnly={busy}
+                onChange={(e) => { setConfirm(e.target.value); clearFeedback('confirm'); }}
+                aria-invalid={fieldErrors.confirm ? 'true' : undefined}
+                aria-describedby={describe('confirm')}
+              />
+              {fieldErrors.confirm && <p className="au-field-error" id="au-confirm-error">{fieldErrors.confirm}</p>}
+            </div>
           )}
-        </section>
-      </div>
-    </main>
+
+          <button type="submit" className="btn btn-primary btn-lg btn-block au-submit" disabled={busy}>
+            {busy
+              ? <LoaderCircle size={18} className="spin" aria-hidden="true" />
+              : <LogIn size={18} aria-hidden="true" />}
+            {busy ? (creating ? 'Creating account…' : 'Signing in…') : creating ? 'Create account' : 'Sign in'}
+          </button>
+        </form>
+      )}
+
+      <p className="au-security">
+        <ShieldCheck size={16} aria-hidden="true" />
+        <span>
+          {creating
+            ? 'The account is stored on this computer. Sessions expire automatically.'
+            : 'Sessions expire automatically, and repeated failed sign-in attempts are rate limited.'}
+        </span>
+      </p>
+    </AuthShell>
   );
 }

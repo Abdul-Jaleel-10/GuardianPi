@@ -32,7 +32,7 @@ export function friendlyError(raw) {
     return "Couldn't send your location. GuardianPi will keep trying.";
   }
   if (lower.includes('stopped locally')) {
-    return 'Protection stopped on this phone, but the server was not told.';
+    return 'Monitoring stopped on this phone, but the server was not told.';
   }
   if (lower.includes('claim failed')) {
     return 'An emergency call request expired before it could start.';
@@ -71,7 +71,7 @@ export function friendlyError(raw) {
   if (lower.includes('permission')) {
     return 'GuardianPi needs a permission it does not have yet.';
   }
-  return 'Something went wrong. The full message is under Technical details in Settings.';
+  return 'Something went wrong. The full message is under Advanced technical details in Settings.';
 }
 
 export function permissionWords(state) {
@@ -169,9 +169,9 @@ function gpsProblemSentence(gpsStatus) {
 }
 
 /**
- * Decide what the home screen should say. Priority order matches the design:
- * pairing, location permission, monitoring stopped, GPS, network, server,
- * call permission. Returns a hero description with at most one action.
+ * Decide what the monitor ring should say. Priority order: pairing, connecting, location
+ * permission, monitoring stopped, GPS, network, gateway, call permission. Returns a
+ * description with at most one action. `icon` picks the ring badge.
  */
 export function deriveHero(s) {
   const {
@@ -187,13 +187,13 @@ export function deriveHero(s) {
     callPermission
   } = s;
 
-  const notYet = 'Not protected yet';
+  const stopped = 'Monitoring stopped';
 
   if (!paired) {
     return {
-      tone: 'warn',
-      icon: 'off',
-      headline: notYet,
+      tone: 'neutral',
+      icon: 'pause',
+      headline: 'Not paired',
       sentence: 'Connect this phone to GuardianPi to get started.',
       action: { key: 'setup', label: 'Set up' }
     };
@@ -201,9 +201,9 @@ export function deriveHero(s) {
   if (backendStatus === 'UNAUTHORIZED') {
     return {
       tone: 'danger',
-      icon: 'off',
-      headline: notYet,
-      sentence: 'The pairing code was rejected. Enter a new one.',
+      icon: 'alert',
+      headline: 'Pairing rejected',
+      sentence: 'The gateway did not accept the pairing code. Enter a new one.',
       action: { key: 'pairing', label: 'Update pairing' }
     };
   }
@@ -218,30 +218,30 @@ export function deriveHero(s) {
   }
   if (permissionState === 'denied' || (permissionState !== 'granted' && !monitoring)) {
     return {
-      tone: 'warn',
-      icon: 'off',
-      headline: notYet,
+      tone: permissionState === 'denied' ? 'warn' : 'neutral',
+      icon: 'pause',
+      headline: stopped,
       sentence:
         permissionState === 'denied'
-          ? "Location is blocked. Allow it for GuardianPi so your location can be shared."
+          ? 'Location is blocked. Allow it for GuardianPi so your location can be shared.'
           : 'Allow location so GuardianPi can share where you are.',
-      action: { key: 'allowLocation', label: 'Allow location' }
+      action: { key: 'allowLocation', label: 'Allow location and start' }
     };
   }
   if (!monitoring) {
     return {
-      tone: 'warn',
-      icon: 'off',
-      headline: notYet,
-      sentence: 'Protection is off. Start it to share your location.',
-      action: { key: 'start', label: 'Start protection' }
+      tone: 'neutral',
+      icon: 'pause',
+      headline: stopped,
+      sentence: 'Start monitoring to share your location and keep emergency calling ready.',
+      action: { key: 'start', label: 'Start Safety Monitoring' }
     };
   }
   if (isGpsError(gpsStatus)) {
     return {
       tone: 'danger',
-      icon: 'off',
-      headline: notYet,
+      icon: 'alert',
+      headline: 'Location not working',
       sentence: gpsProblemSentence(gpsStatus),
       action: { key: 'start', label: 'Try again' }
     };
@@ -250,8 +250,8 @@ export function deriveHero(s) {
     return {
       tone: 'info',
       icon: 'busy',
-      headline: notYet,
-      sentence: 'Finding your location\u2026',
+      headline: 'Finding your location',
+      sentence: 'Monitoring is on. Waiting for a GPS fix.',
       action: null
     };
   }
@@ -259,8 +259,8 @@ export function deriveHero(s) {
     return {
       tone: 'danger',
       icon: 'offline',
-      headline: notYet,
-      sentence: 'No connection. GuardianPi will retry.',
+      headline: 'No network',
+      sentence: 'Monitoring is on, but this phone has no connection. GuardianPi will keep retrying.',
       action: null
     };
   }
@@ -268,8 +268,8 @@ export function deriveHero(s) {
     return {
       tone: 'danger',
       icon: 'offline',
-      headline: notYet,
-      sentence: "Can't reach the GuardianPi server. Check the web address in Settings.",
+      headline: 'Gateway unreachable',
+      sentence: "Monitoring is on, but GuardianPi can't reach the gateway. Check the web address in Settings.",
       action: { key: 'retry', label: 'Try again' }
     };
   }
@@ -277,27 +277,180 @@ export function deriveHero(s) {
     return {
       tone: 'warn',
       icon: 'offline',
-      headline: notYet,
-      sentence: 'The connection is unstable. GuardianPi will keep trying.',
+      headline: 'Connection unstable',
+      sentence: 'Monitoring is on. The gateway connection is unstable, and GuardianPi will keep trying.',
       action: null
     };
   }
   if (autoCallEnabled && nativeAndroid && callPermission !== 'granted') {
     return {
       tone: 'warn',
-      icon: 'off',
-      headline: notYet,
+      icon: 'alert',
+      headline: 'Monitoring active',
       sentence: 'Emergency calls need permission to use the phone.',
-      action: { key: 'allowCalls', label: 'Allow calls' }
+      action: { key: 'allowCalls', label: 'Allow phone calls' }
     };
   }
   return {
     tone: 'ok',
     icon: 'ok',
-    headline: "You're protected",
+    headline: 'Monitoring active',
     sentence: autoCallEnabled
-      ? 'GuardianPi is sharing your location. Emergency calls are on.'
-      : 'GuardianPi is sharing your location. Calls are off.',
+      ? 'Your location is being shared. Automatic emergency calling is on.'
+      : 'Your location is being shared. Automatic emergency calling is off.',
     action: null
   };
+}
+
+/** Show a server timestamp as a local time when it is an ISO string; otherwise show it as given. */
+export function formatSyncTime(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+    const d = new Date(text);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+    }
+  }
+  return text;
+}
+
+/**
+ * The rider-facing status rows, grouped. Every row is derived from state the app already
+ * holds; anything the app cannot know is reported as "Unknown". Tones: ok (verified),
+ * warn (needs attention), danger (failing), neutral (off / idle), unknown.
+ */
+export function deriveStatus(s) {
+  const {
+    backendStatus,
+    networkConnected,
+    permissionState,
+    monitoring,
+    gpsStatus,
+    position,
+    accuracyPoor,
+    lastSync,
+    syncFailing,
+    pollFailing,
+    autoCallEnabled,
+    nativeAndroid,
+    capabilities,
+    maskedContact,
+    deviceId
+  } = s;
+
+  const accuracy = position && position.accuracy_m > 0 ? Math.round(position.accuracy_m) : null;
+  const lastSyncText = formatSyncTime(lastSync);
+  const authRejected = backendStatus === 'UNAUTHORIZED';
+
+  // GPS collection
+  let gps;
+  if (monitoring) {
+    if (gpsStatus === 'ACTIVE') gps = { tone: 'ok', value: 'Collecting' };
+    else if (isGpsError(gpsStatus)) gps = { tone: 'danger', value: 'Not working' };
+    else gps = { tone: 'warn', value: 'Waiting for a fix' };
+  } else if (permissionState === 'denied') {
+    gps = { tone: 'warn', value: 'Blocked', meta: 'Location permission is off' };
+  } else {
+    gps = { tone: 'neutral', value: 'Off', meta: 'Monitoring is stopped' };
+  }
+
+  // Accuracy
+  let acc;
+  if (monitoring && accuracy !== null) {
+    acc = {
+      tone: accuracyPoor ? 'warn' : 'ok',
+      value: `\u00b1${accuracy} m`,
+      mono: true,
+      meta: accuracyPoor ? 'Weak signal' : ''
+    };
+  } else {
+    acc = { tone: 'unknown', value: 'Unknown' };
+  }
+
+  // GPS synchronisation
+  let sync;
+  if (authRejected) {
+    sync = { tone: 'danger', value: 'Rejected' };
+  } else if (!monitoring) {
+    sync = { tone: 'neutral', value: 'Not running' };
+  } else if (!networkConnected) {
+    sync = { tone: 'warn', value: 'Waiting for network' };
+  } else if (backendStatus === 'OFFLINE') {
+    sync = { tone: 'warn', value: 'Waiting for the gateway' };
+  } else if (syncFailing) {
+    sync = { tone: 'warn', value: "Couldn't send" };
+  } else if (lastSyncText) {
+    sync = { tone: 'ok', value: 'Successful' };
+  } else {
+    sync = { tone: 'unknown', value: 'Not sent yet' };
+  }
+  sync.meta = `Last success: ${lastSyncText || 'Unknown'}`;
+  sync.metaMono = true;
+
+  // Gateway
+  let gateway;
+  if (backendStatus === 'CHECKING') gateway = { tone: 'neutral', value: 'Connecting\u2026' };
+  else if (authRejected) gateway = { tone: 'danger', value: 'Reached, pairing rejected' };
+  else if (!networkConnected) gateway = { tone: 'danger', value: 'No network on this phone' };
+  else if (backendStatus === 'OFFLINE') gateway = { tone: 'danger', value: "Can't reach the gateway" };
+  else if (backendStatus === 'CONNECTED' && pollFailing) gateway = { tone: 'warn', value: 'Unstable' };
+  else if (backendStatus === 'CONNECTED') gateway = { tone: 'ok', value: 'Reachable' };
+  else gateway = { tone: 'unknown', value: 'Unknown' };
+
+  // Pairing
+  let pairing;
+  if (authRejected) pairing = { tone: 'danger', value: 'Code rejected' };
+  else if (backendStatus === 'CONNECTED') {
+    pairing = { tone: 'ok', value: 'Paired', meta: deviceId || '', metaMono: true };
+  } else if (backendStatus === 'CHECKING') pairing = { tone: 'neutral', value: 'Verifying\u2026' };
+  else pairing = { tone: 'neutral', value: 'Saved, not verified' };
+
+  // Automatic calling
+  let call;
+  if (!autoCallEnabled) call = { tone: 'neutral', value: 'Off' };
+  else if (!nativeAndroid) call = { tone: 'neutral', value: 'Only in the Android app' };
+  else if (capabilities?.callPermission !== 'granted') call = { tone: 'warn', value: 'Needs phone permission' };
+  else if (capabilities?.simReady) call = { tone: 'ok', value: 'Available' };
+  else call = { tone: 'warn', value: simWords(capabilities) };
+
+  const masked = formatMasked(maskedContact);
+
+  return [
+    {
+      key: 'location',
+      title: 'Location',
+      section: 'section-location',
+      rows: [
+        { key: 'gps', icon: 'gps', label: 'GPS collection', ...gps },
+        { key: 'accuracy', icon: 'accuracy', label: 'Location accuracy', ...acc },
+        { key: 'sync', icon: 'sync', label: 'GPS synchronisation', ...sync }
+      ]
+    },
+    {
+      key: 'link',
+      title: 'Connection',
+      section: 'section-connection',
+      rows: [
+        { key: 'gateway', icon: 'gateway', label: 'Gateway', ...gateway },
+        { key: 'pairing', icon: 'pairing', label: 'Pairing', ...pairing }
+      ]
+    },
+    {
+      key: 'emergency',
+      title: 'Emergency',
+      section: 'section-call',
+      rows: [
+        {
+          key: 'contact',
+          icon: 'contact',
+          label: 'Emergency contact',
+          tone: masked ? 'neutral' : 'warn',
+          value: masked || 'Not set',
+          mono: Boolean(masked)
+        },
+        { key: 'call', icon: 'call', label: 'Automatic calling', ...call }
+      ]
+    }
+  ];
 }

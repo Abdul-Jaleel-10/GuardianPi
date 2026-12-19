@@ -48,6 +48,7 @@ export default function TestCallDialog({ maskedNumber, busy, errorText, onCancel
         aria-labelledby="test-call-title"
         aria-describedby="test-call-desc"
       >
+        <span className="sheet-handle" aria-hidden="true" />
         <span className="dialog-icon" aria-hidden="true">
           <PhoneCall size={28} />
         </span>

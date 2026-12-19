@@ -1,0 +1,54 @@
+/* Small SVG chart kit (no chart library). Colours come from tokens via --c. */
+.ch-t-blue { --c: var(--primary); }
+.ch-t-graphite { --c: var(--graphite-3); }
+.ch-t-ok { --c: var(--ok); }
+.ch-t-bad { --c: var(--danger); }
+.ch-t-warn { --c: var(--warn); }
+.ch-t-info { --c: var(--interactive); }
+.ch-t-demo { --c: var(--demo); }
+.ch-t-mute { --c: #aab3c2; }
+
+.ch-wrap { position: relative; width: 100%; border-radius: var(--r-sm); }
+.ch-wrap:focus-visible { outline: 2px solid var(--interactive); outline-offset: 2px; }
+.ch-svg { display: block; overflow: visible; }
+.ch-grid { stroke: var(--line); stroke-width: 1; shape-rendering: crispEdges; }
+.ch-grid.base { stroke: var(--line-strong); }
+.ch-tick { font-family: var(--mono); font-size: 10px; fill: var(--text-3); }
+.ch-hit { fill: transparent; cursor: default; }
+.ch-hover { fill: var(--surface-3); }
+.ch-bar { fill: var(--c); }
+.ch-bar.draw { transform-box: fill-box; transform-origin: 50% 100%; animation: chGrow 220ms var(--ease) both; }
+@keyframes chGrow { from { transform: scaleY(0); } }
+.ch-bar.dim { opacity: 0.55; }
+
+.ch-tip {
+  position: absolute; z-index: 5; transform: translateX(-50%); pointer-events: none;
+  background: var(--graphite); color: #fff; border-radius: var(--r-sm); padding: 7px 10px; font-size: var(--fs-xs);
+  box-shadow: var(--shadow-pop); white-space: nowrap; line-height: 1.45;
+}
+.ch-tip b { display: block; font-weight: 650; }
+.ch-tip .mono { font-family: var(--mono); }
+.ch-tip i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; background: var(--c); margin-right: 6px; }
+
+.ch-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--fs-xs); color: var(--text-3); margin-bottom: 4px; }
+.ch-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ch-legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+
+/* Distribution: donut / segmented bar with a legend that doubles as the text alternative */
+.ch-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.ch-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--text-2); min-width: 0; }
+.ch-row i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); flex-shrink: 0; }
+.ch-row .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-row b { font-family: var(--mono); font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
+
+.ch-donut { position: relative; flex-shrink: 0; }
+.ch-donut svg { display: block; transform: rotate(-90deg); }
+.ch-donut .track { stroke: var(--surface-3); }
+.ch-donut .arc { stroke: var(--c); fill: none; }
+.ch-donut-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; line-height: 1.1; }
+.ch-donut-center b { font-family: var(--mono); font-weight: 500; font-size: 1.35rem; letter-spacing: -0.04em; color: var(--text); }
+.ch-donut-center span { font-size: 10px; color: var(--text-3); margin-top: 2px; }
+
+.ch-segbar { display: flex; gap: 2px; height: 10px; border-radius: 999px; overflow: hidden; background: var(--surface-3); }
+.ch-segbar > i { display: block; background: var(--c); min-width: 4px; }
+.ch-segbar.empty > i { background: transparent; }
