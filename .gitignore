@@ -1,0 +1,34 @@
+# Environment variables & secrets (never commit .env)
+.env
+.env.local
+.certs/
+
+# Python
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.pytest_cache/
+venv/
+.venv/
+
+# SQLite database & WAL artifacts (contains live incidents, operator auth & pairing tokens)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Captured incident images (local physical evidence privacy)
+images/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Android Companion (Capacitor)
+android-companion/node_modules/
+android-companion/dist/
+android-companion/android/.gradle/
+android-companion/android/build/
+android-companion/android/app/build/
+android-companion/android/local.properties
