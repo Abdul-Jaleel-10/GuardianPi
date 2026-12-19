@@ -21,7 +21,7 @@
   /* Text (all AA on white and on --bg) */
   --text: #101828;
   --text-2: #475569;
-  --text-3: #66738a;
+  --text-3: #586579;
   --text-inv: #f4f6fa;
   --text-inv-2: #aab5c5;
 
@@ -60,7 +60,7 @@
   --ok-line: #a6dfc6;
   --ok-text: #066a4c;
 
-  --unknown: #66738a;
+  --unknown: #586579;
   --unknown-soft: #f1f3f7;
   --demo: #5b3fc4;
   --demo-soft: #f3f0ff;

@@ -23,7 +23,7 @@
 .sb-collapse:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
 
 .sb-nav { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 18px; }
-.sb-group-label { font-size: 0.7rem; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: #75839a; padding: 0 12px 6px; }
+.sb-group-label { font-size: 0.7rem; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: #9aa8bc; padding: 0 12px 6px; }
 .app.collapsed .sb-group-label { visibility: hidden; height: 0; padding: 0; margin: 0; }
 .sb-items { display: flex; flex-direction: column; gap: 2px; }
 .sb-link {
@@ -41,9 +41,9 @@
 .app.collapsed .sb-badge { position: absolute; top: 2px; right: 10px; margin: 0; min-width: 16px; height: 16px; font-size: 0.65rem; padding: 0 4px; }
 
 .sb-health { margin: 0 12px 12px; padding: 12px; border-radius: var(--r-md); background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line-inv); display: flex; flex-direction: column; gap: 8px; }
-.sb-health h4 { font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: #75839a; font-weight: 650; }
+.sb-health h4 { font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: #9aa8bc; font-weight: 650; }
 .sb-health-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: #c3cddb; }
-.sb-health-row .v { margin-left: auto; color: #8d9bb0; font-weight: 600; }
+.sb-health-row .v { margin-left: auto; color: #a3b0c2; font-weight: 600; }
 .app.collapsed .sb-health { padding: 10px 0; align-items: center; margin: 0 8px 12px; }
 .app.collapsed .sb-health h4, .app.collapsed .sb-health-row span, .app.collapsed .sb-health-row .v { display: none; }
 
@@ -53,7 +53,7 @@
 .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--graphite-3); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: var(--fs-sm); border: 1px solid rgba(255, 255, 255, 0.16); flex-shrink: 0; }
 .sb-user-meta { min-width: 0; }
 .sb-user-name { font-size: var(--fs-sm); font-weight: 650; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sb-user-role { font-size: var(--fs-xs); color: #8d9bb0; }
+.sb-user-role { font-size: var(--fs-xs); color: #a3b0c2; }
 .app.collapsed .sb-user-meta { display: none; }
 .app.collapsed .sb-user-btn { justify-content: center; padding: 6px 0; }
 

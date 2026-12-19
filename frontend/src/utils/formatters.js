@@ -60,6 +60,8 @@ export function formatRelativeAge(ts) {
 export function maskSensitiveText(text) {
   if (!text) return '';
   let out = String(text).replace(/(?<![\w-])(\+?\d[\d\-\s]{6,}\d)(?!\w)/g, (match) => {
+    // Dates such as 2026-12-19 are not phone numbers.
+    if (/^\d{4}-\d{2}-\d{2}/.test(match)) return match;
     const clean = match.replace(/[\s-]/g, '');
     if (clean.length <= 4) return '****';
     const prefix = clean.startsWith('+') ? clean.slice(0, 3) : clean.slice(0, 2);

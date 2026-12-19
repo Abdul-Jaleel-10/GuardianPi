@@ -38,6 +38,11 @@ test('formatDateTimeString safely flattens {date, time} objects and missing time
 
     assert.equal(formatDateTimeString({ date: '19 Dec 2026', time: '14:05:30' }), '19 Dec 2026, 14:05:30');
     assert.equal(formatDateTimeString(null, 'Fallback'), 'Fallback');
+
+    const { maskSensitiveText } = await vite.ssrLoadModule('/src/utils/formatters.js');
+    assert.equal(maskSensitiveText('expires 2026-12-19 18:45:01 for GPI-20261219-0007'), 'expires 2026-12-19 18:45:01 for GPI-20261219-0007');
+    assert.ok(!maskSensitiveText('call +91 98765 43210 now').includes('98765'), 'phone numbers must still be masked');
+    assert.ok(!maskSensitiveText('number 9876543210').includes('9876543210'), 'plain 10 digit numbers must still be masked');
     assert.equal(formatDateTimeString(undefined, 'Fallback'), 'Fallback');
   });
 });

@@ -192,11 +192,9 @@ export default function BlackBoxPage({ ctx }) {
                   <Siren size={15} aria-hidden="true" /> Open in Emergency Response
                 </button>
               )}
-              {canManage && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handlers.printReport(acc.id)}>
-                  <FileText size={15} aria-hidden="true" /> Print / Save PDF
-                </button>
-              )}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handlers.printReport(acc.id)}>
+                <FileText size={15} aria-hidden="true" /> Print / Save PDF
+              </button>
             </div>
           </section>
 
@@ -220,7 +218,7 @@ export default function BlackBoxPage({ ctx }) {
               missing={missing}
               onMissing={markMissing}
               onRetry={retry}
-              canDownload={canManage}
+              canDownload
             />
           </section>
 
@@ -315,11 +313,7 @@ export default function BlackBoxPage({ ctx }) {
             </section>
           </div>
 
-          {canManage ? (
-            <EvidenceManagement acc={acc} frames={slots} missing={missing} onPrint={() => handlers.printReport(acc.id)} />
-          ) : (
-            <p className="hint bb-remote-note">Secure links, downloads and PDF reports are available only on the local GuardianPi dashboard.</p>
-          )}
+          <EvidenceManagement acc={acc} frames={slots} missing={missing} canShare={canManage} onPrint={() => handlers.printReport(acc.id)} />
 
           <p className="bb-disclaimer">
             <AlertTriangle size={14} aria-hidden="true" /> Informational digital black box record, not certified forensic evidence.

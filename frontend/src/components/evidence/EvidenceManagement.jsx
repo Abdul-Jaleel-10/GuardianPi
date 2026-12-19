@@ -86,8 +86,8 @@ function ShareLinks({ acc }) {
   );
 }
 
-/** Local-only evidence controls: report, frame downloads, secure links. Never rendered for remote scope. */
-export default function EvidenceManagement({ acc, frames, missing, onPrint, busyPrint }) {
+/** Evidence controls: report and frame downloads for everyone who can see the record; secure links on the local dashboard only. */
+export default function EvidenceManagement({ acc, frames, missing, onPrint, busyPrint, canShare = true }) {
   const available = frames.filter((f) => f.image && !missing[f.image.filename]);
   const [queued, setQueued] = useState(false);
   const stop = useRef(false);
@@ -109,7 +109,7 @@ export default function EvidenceManagement({ acc, frames, missing, onPrint, busy
     <section className="bb-mgmt" aria-labelledby="bb-mgmt-title">
       <div className="bb-sec-head">
         <h2 id="bb-mgmt-title"><Lock size={16} aria-hidden="true" /> Secure evidence management</h2>
-        <span className="hint">Local dashboard only</span>
+        <span className="hint">{canShare ? 'Secure links are created on this computer only' : 'Secure links are managed on the local dashboard'}</span>
       </div>
       <div className="bb-mgmt-grid">
         <div className="bb-mgmt-block">
@@ -141,7 +141,7 @@ export default function EvidenceManagement({ acc, frames, missing, onPrint, busy
           {available.length > 1 && <p className="hint">Your browser may ask permission to save several files.</p>}
         </div>
 
-        <ShareLinks key={acc.id} acc={acc} />
+        {canShare && <ShareLinks key={acc.id} acc={acc} />}
       </div>
     </section>
   );
