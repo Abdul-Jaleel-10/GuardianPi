@@ -1,23 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Geolocation } from '@capacitor/geolocation';
+import AppHeader from './components/AppHeader';
+import SettingsView from './components/SettingsView';
+import SetupView from './components/SetupView';
+import StatusView from './components/StatusView';
+import TabBar from './components/TabBar';
+import TestCallDialog from './components/TestCallDialog';
 import {
-  ShieldAlert,
-  Navigation,
-  Square,
-  MapPin,
-  ExternalLink,
-  Wifi,
-  AlertTriangle,
-  CheckCircle2,
-  KeyRound,
-  Info,
-  PhoneCall,
-  Smartphone,
-  ShieldCheck,
-  Radio,
-  BatteryCharging,
-  Settings
-} from 'lucide-react';
+  connectionChip,
+  deriveHero,
+  formatMasked,
+  friendlyError,
+  isGpsError
+} from './utils/plainLanguage';
 import EmergencyCallNative, { isNativeAndroid } from './plugins/emergencyCall';
 import {
   ackPendingCall,
@@ -142,6 +137,7 @@ export default function App() {
   const [confirmTestCallOpen, setConfirmTestCallOpen] = useState(false);
   const [testCallBusy, setTestCallBusy] = useState(false);
   const [connectNonce, setConnectNonce] = useState(0);
+  const [view, setView] = useState('status');
 
   const watchIdRef = useRef(null);
   const latestPosRef = useRef(null);
@@ -159,6 +155,7 @@ export default function App() {
   const consecutivePollErrorsRef = useRef(0);
   const handledCallIdsRef = useRef(new Set());
   const prevNativeActiveRef = useRef(false);
+  const pendingSectionRef = useRef(null);
 
   useEffect(() => {
     cleanupObsoleteVoiceStorage();
@@ -205,6 +202,39 @@ export default function App() {
 
   const nativeAndroid = isNativeAndroid();
   const isHttpsGateway = baseUrl ? baseUrl.startsWith('https://') : true;
+
+  const scrollToSection = (id) => {
+    const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
+    if (!el) return;
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    el.querySelector('h2')?.focus?.({ preventScroll: true });
+  };
+
+  const jumpTo = (id) => {
+    if (view === 'settings') {
+      scrollToSection(id);
+      return;
+    }
+    pendingSectionRef.current = id;
+    setView('settings');
+  };
+
+  const handleTabChange = (next) => {
+    pendingSectionRef.current = null;
+    setView(next);
+    if (typeof window !== 'undefined') window.scrollTo?.(0, 0);
+  };
+
+  useEffect(() => {
+    const id = pendingSectionRef.current;
+    if (view !== 'settings' || !id) return;
+    pendingSectionRef.current = null;
+    scrollToSection(id);
+  }, [view]);
 
   const refreshCapabilities = useCallback(async () => {
     try {
@@ -909,408 +939,180 @@ export default function App() {
     : null;
   const accuracyPoor = position && position.accuracy_m > (sessionInfo?.max_accuracy_meters ?? 100);
 
+  // ---- Presentation only: everything below turns existing state into plain words ----
+  const paired = Boolean(baseUrl && token);
+  const monitoring = sharingActive || nativeServiceActive;
+  const pollFailing =
+    backendStatus === 'CONNECTED' && Boolean(callError && callError.startsWith('Temporary gateway/network issue'));
+  const maskedContact = callConfig?.emergency_contact_masked || '';
+
+  const chip = connectionChip({ backendStatus, networkConnected });
+  const hero = deriveHero({
+    paired,
+    backendStatus,
+    networkConnected,
+    permissionState,
+    monitoring,
+    gpsStatus,
+    pollFailing,
+    autoCallEnabled,
+    nativeAndroid,
+    callPermission: capabilities.callPermission
+  });
+
+  const locationValue = monitoring
+    ? gpsStatus === 'ACTIVE'
+      ? position && position.accuracy_m > 0
+        ? `Sharing, accurate to ~${Math.round(position.accuracy_m)} m`
+        : 'Sharing'
+      : isGpsError(gpsStatus)
+        ? 'Not working'
+        : 'Waiting for a fix'
+    : permissionState === 'denied'
+      ? 'Off, needs permission'
+      : 'Off';
+  const callValue = autoCallEnabled
+    ? nativeAndroid && capabilities.callPermission !== 'granted'
+      ? 'Needs permission'
+      : 'On'
+    : 'Off';
+
+  const notices = [];
+  if (gpsError || monitoringError) {
+    notices.push({ key: 'gps', tone: 'warn', text: friendlyError(gpsError || monitoringError) });
+  }
+  if (accuracyPoor) {
+    notices.push({
+      key: 'accuracy',
+      tone: 'warn',
+      text: `Your location signal is weak (about ${Math.round(position.accuracy_m)} m). GuardianPi waits for a sharper fix.`
+    });
+  }
+  if (callError && !pollFailing) {
+    notices.push({ key: 'call', tone: 'danger', text: friendlyError(callError) });
+  }
+
+  const handleHeroAction = (key) => {
+    if (key === 'allowLocation' || key === 'start') {
+      handleStartSharing();
+    } else if (key === 'retry') {
+      setConnectNonce((n) => n + 1);
+    } else if (key === 'allowCalls') {
+      handleRequestCallPermissions();
+    } else {
+      jumpTo('section-connection');
+    }
+  };
+
+  if (!paired) {
+    return (
+      <SetupView
+        urlInput={urlInput}
+        onUrlChange={setUrlInput}
+        tokenInput={tokenInput}
+        onTokenChange={setTokenInput}
+        onSubmit={handleSaveConnection}
+        isHttpsGateway={isHttpsGateway}
+        baseUrl={baseUrl}
+        pairMessage={pairMessage}
+      />
+    );
+  }
+
   return (
-    <div className="companion-shell">
-      <div className="companion-stack">
-        {/* Branding Header */}
-        <div className="card">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-              <div className="brand-mark">
-                <ShieldAlert size={19} />
-              </div>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  GuardianPi <span className="brand-version">2.0</span>
-                </div>
-                <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                  Android GPS &amp; SIM Call Companion
-                </div>
-              </div>
-            </div>
+    <div className="app">
+      <AppHeader chip={chip} />
 
-            <span
-              className={`badge ${
-                backendStatus === 'CONNECTED'
-                  ? 'success'
-                  : backendStatus === 'CHECKING'
-                    ? 'info'
-                    : 'danger'
-              }`}
-            >
-              <Wifi size={12} />
-              {backendStatus === 'CONNECTED'
-                ? (networkConnected ? 'Paired' : 'No Network')
-                : backendStatus === 'CHECKING'
-                  ? 'Checking'
-                  : backendStatus === 'UNAUTHORIZED'
-                    ? 'Unpaired'
-                    : (networkConnected ? 'Gateway Offline' : 'No Network')}
-            </span>
-          </div>
+      <main id="view-status" hidden={view !== 'status'}>
+        <StatusView
+          hero={hero}
+          onHeroAction={handleHeroAction}
+          locationValue={locationValue}
+          contactValue={maskedContact}
+          callValue={callValue}
+          onJump={jumpTo}
+          lastCallEvent={lastCallEvent}
+          notices={notices}
+          monitoring={monitoring}
+          onStop={handleStopSharing}
+        />
+      </main>
 
-          {sessionInfo && (
-            <div
-              style={{
-                marginTop: '0.7rem',
-                paddingTop: '0.65rem',
-                borderTop: '1px solid var(--border-color)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                fontSize: '0.76rem',
-                color: 'var(--text-secondary)'
-              }}
-            >
-              <span>
-                Device: <strong className="mono">{sessionInfo.device_id}</strong>
-              </span>
-              <span>
-                Vehicle: <strong className="mono">{sessionInfo.vehicle_id}</strong>
-              </span>
-            </div>
-          )}
-        </div>
+      <main id="view-settings" hidden={view !== 'settings'}>
+        <SettingsView
+          chipLabel={chip.label}
+          connection={{
+            urlInput,
+            onUrlChange: setUrlInput,
+            tokenInput,
+            onTokenChange: setTokenInput,
+            onSubmit: handleSaveConnection,
+            isHttpsGateway,
+            baseUrl,
+            pairMessage
+          }}
+          location={{
+            permissionState,
+            onAllow: handleStartSharing
+          }}
+          call={{
+            autoCallEnabled,
+            onToggleAutoCall: handleToggleAutoCall,
+            maskedContact,
+            callPermission: capabilities.callPermission,
+            onRequestPermission: handleRequestCallPermissions,
+            capabilities,
+            nativeAndroid,
+            batteryUnrestricted: Boolean(capabilities.batteryOptimizationIgnored),
+            onOpenBattery: () => EmergencyCallNative.openBatteryOptimizationSettings().catch(() => {}),
+            callErrorText: callError ? friendlyError(callError) : '',
+            contactConfigured: Boolean(callConfig?.contact_configured),
+            testCallDisabled: !callConfig?.contact_configured || !nativeAndroid,
+            onOpenTestCall: () => setConfirmTestCallOpen(true)
+          }}
+          tech={{
+            runningIn: nativeAndroid ? 'Android app' : 'Browser preview',
+            serviceMode: nativeServiceActive
+              ? 'Foreground Service'
+              : capabilities.isAppForeground
+                ? 'Foreground Active'
+                : 'Backgrounded',
+            serviceState: nativeAndroid ? (nativeServiceActive ? 'Active (Foreground)' : 'Inactive') : '',
+            pollInterval: nativeServiceActive ? '3s persistent service poll' : 'Every 3s while open',
+            gpsStatus,
+            deviceId: sessionInfo?.device_id,
+            vehicleId: sessionInfo?.vehicle_id,
+            lastSync: lastBackendSync,
+            latitude: position ? position.latitude.toFixed(6) : '',
+            longitude: position ? position.longitude.toFixed(6) : '',
+            accuracy: position ? `\u00b1${position.accuracy_m} m` : '',
+            lastFix: position ? position.local_time : '',
+            callStateText,
+            simState: capabilities.supported ? capabilities.simState : 'NO_TELEPHONY',
+            callPermission: capabilities.callPermission,
+            gpsError,
+            monitoringError,
+            callError,
+            pairMessage,
+            lastCallRequestId: lastCallEvent?.callRequestId,
+            lastCallIncidentId: lastCallEvent?.incidentId,
+            lastCallStatus: lastCallEvent?.status,
+            mapsUrl
+          }}
+        />
+      </main>
 
-        {/* Gateway URL & Pairing Card */}
-        <form className="card" onSubmit={handleSaveConnection} style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-          <div className="card-header" style={{ marginBottom: '0.15rem' }}>
-            <div className="card-title">
-              <KeyRound size={15} color="#38BDF8" />
-              Tunnel Gateway &amp; Device Pairing
-            </div>
-            <span className={`badge ${nativeAndroid ? 'info' : 'muted'}`}>
-              <Smartphone size={11} />
-              {nativeAndroid ? 'Android APK' : 'Web Preview'}
-            </span>
-          </div>
+      <TabBar view={view} onChange={handleTabChange} />
 
-          <div>
-            <div className="telemetry-label" style={{ marginBottom: '0.25rem' }}>HTTPS Companion Gateway Base URL</div>
-            <input
-              type="url"
-              className="input mono"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="https://xxxx.trycloudflare.com or paste full companion URL"
-            />
-          </div>
-
-          <div>
-            <div className="telemetry-label" style={{ marginBottom: '0.25rem' }}>Device Pairing Token</div>
-            <input
-              type="text"
-              className="input mono"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="Paste pairing token from Device Monitoring"
-            />
-          </div>
-
-          {!isHttpsGateway && baseUrl && (
-            <div className="notice-banner warning">
-              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
-              <span>Use an HTTPS tunnel URL (Cloudflare Tunnel / localhost.run) for mobile connectivity over cellular networks.</span>
-            </div>
-          )}
-
-          {pairMessage && (
-            <div className="notice-banner danger">
-              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
-              <span>{pairMessage}</span>
-            </div>
-          )}
-
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
-            Save Gateway URL &amp; Connect
-          </button>
-        </form>
-
-        {/* Live GPS & Background Safety Monitoring Section */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-          <div className="card-header" style={{ marginBottom: 0 }}>
-            <div className="card-title">
-              <Navigation size={15} color="#10B981" />
-              {nativeAndroid ? 'Background Safety Monitoring & GPS' : 'Live GPS Sharing'}
-            </div>
-            <span className={`badge ${permissionState === 'granted' ? 'success' : permissionState === 'denied' ? 'danger' : 'muted'}`}>
-              GPS Perm: {permissionState}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
-              {nativeAndroid && (
-                <span className={`badge ${nativeServiceActive ? 'success' : 'muted'}`}>
-                  <span className="status-dot" />
-                  Service: {nativeServiceActive ? 'Active (Foreground)' : 'Inactive'}
-                </span>
-              )}
-              <span
-                className={`badge ${
-                  gpsStatus === 'ACTIVE'
-                    ? 'success'
-                    : gpsStatus === 'WAITING_FIX'
-                      ? 'warning'
-                      : gpsStatus === 'ERROR' || gpsStatus === 'INSECURE' || gpsStatus === 'PERMISSION_DENIED' || gpsStatus === 'PROVIDER_DISABLED'
-                        ? 'danger'
-                        : 'muted'
-                }`}
-              >
-                <span className="status-dot" />
-                GPS: {gpsStatus}
-              </span>
-              <span className={`badge ${networkConnected ? 'info' : 'danger'}`}>
-                Net: {networkConnected ? 'Online' : 'Offline'}
-              </span>
-            </div>
-            <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-              {lastBackendSync ? `Last Sync: ${lastBackendSync}` : 'Not synced yet'}
-            </span>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
-            <button
-              type="button"
-              className="btn btn-operational"
-              disabled={sharingActive}
-              onClick={handleStartSharing}
-            >
-              <Navigation size={15} />
-              {nativeAndroid ? 'Start Safety Monitoring' : 'Start GPS'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-emergency"
-              disabled={!sharingActive}
-              onClick={handleStopSharing}
-            >
-              <Square size={14} />
-              {nativeAndroid ? 'Stop Safety Monitoring' : 'Stop GPS'}
-            </button>
-          </div>
-
-          {(gpsError || monitoringError) && (
-            <div className="notice-banner warning">
-              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
-              <span>{gpsError || monitoringError}</span>
-            </div>
-          )}
-
-          {accuracyPoor && (
-            <div className="notice-banner warning">
-              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
-              <span>
-                Accuracy (±{position.accuracy_m}m) exceeds {sessionInfo?.max_accuracy_meters ?? 100}m; backend holds fallback until sharper fix.
-              </span>
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
-            <div className="telemetry-box">
-              <div className="telemetry-label">Latitude</div>
-              <div className="telemetry-value">{position ? position.latitude.toFixed(6) : '—'}</div>
-            </div>
-            <div className="telemetry-box">
-              <div className="telemetry-label">Longitude</div>
-              <div className="telemetry-value">{position ? position.longitude.toFixed(6) : '—'}</div>
-            </div>
-            <div className="telemetry-box">
-              <div className="telemetry-label">Est. Accuracy</div>
-              <div className="telemetry-value" style={{ color: accuracyPoor ? '#F59E0B' : '#10B981' }}>
-                {position ? `±${position.accuracy_m} m` : '—'}
-              </div>
-            </div>
-            <div className="telemetry-box">
-              <div className="telemetry-label">Last Update</div>
-              <div className="telemetry-value">{position ? position.local_time : '—'}</div>
-            </div>
-          </div>
-
-          {mapsUrl && (
-            <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary" style={{ width: '100%' }}>
-              <MapPin size={15} />
-              Open Current Location in Google Maps
-              <ExternalLink size={13} />
-            </a>
-          )}
-        </div>
-
-        {/* Automatic Emergency Call Section */}
-        <div className={`card ${lastCallEvent?.status === 'CALL_INITIATED' ? 'card-emergency' : ''}`} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-          <div className="card-header" style={{ marginBottom: 0 }}>
-            <div className="card-title">
-              <PhoneCall size={16} color="#EF4444" />
-              Automatic Emergency Call
-            </div>
-            <span className={`badge ${autoCallEnabled ? 'success' : 'muted'}`}>
-              {autoCallEnabled
-                ? (nativeServiceActive ? 'Enabled (Service Poll)' : 'Enabled (Foreground Poll)')
-                : 'Disabled'}
-            </span>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
-            <div className="telemetry-box">
-              <div className="telemetry-label">CALL_PHONE Permission</div>
-              <div className="telemetry-value" style={{ fontSize: '0.84rem', color: capabilities.callPermission === 'granted' ? '#10B981' : '#F59E0B' }}>
-                {capabilities.callPermission}
-              </div>
-            </div>
-            <div className="telemetry-box">
-              <div className="telemetry-label">Cellular SIM State</div>
-              <div className="telemetry-value" style={{ fontSize: '0.84rem', color: capabilities.simReady ? '#10B981' : '#F59E0B' }}>
-                {capabilities.supported ? capabilities.simState : 'NO_TELEPHONY'}
-              </div>
-            </div>
-            <div className="telemetry-box">
-              <div className="telemetry-label">Emergency Contact</div>
-              <div className="telemetry-value" style={{ fontSize: '0.84rem' }}>
-                {callConfig?.emergency_contact_masked || 'Unpaired'}
-              </div>
-              <div className="telemetry-sub">Configured &amp; consented contact only</div>
-            </div>
-            <div className="telemetry-box">
-              <div className="telemetry-label">Call Poll Mode</div>
-              <div className="telemetry-value" style={{ fontSize: '0.84rem' }}>
-                {nativeServiceActive
-                  ? 'Foreground Service'
-                  : capabilities.isAppForeground
-                    ? 'Foreground Active'
-                    : 'Backgrounded'}
-              </div>
-              <div className="telemetry-sub">
-                {nativeServiceActive ? '3s persistent service poll' : 'Every 3s while open'}
-              </div>
-            </div>
-          </div>
-
-          {nativeAndroid && (
-            <div
-              style={{
-                padding: '0.7rem',
-                borderRadius: '0.5rem',
-                border: '1px solid var(--border-color)',
-                background: 'var(--bg-input)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '0.6rem',
-                flexWrap: 'wrap'
-              }}
-            >
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', flex: '1 1 200px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  <BatteryCharging size={14} color={capabilities.batteryOptimizationIgnored ? '#10B981' : '#F59E0B'} />
-                  Battery Optimization:{' '}
-                  <span style={{ color: capabilities.batteryOptimizationIgnored ? '#10B981' : '#F59E0B' }}>
-                    {capabilities.batteryOptimizationIgnored ? 'Unrestricted' : 'Optimized (May Throttle)'}
-                  </span>
-                </div>
-                <div style={{ marginTop: '0.25rem', lineHeight: 1.4 }}>
-                  For iQOO/OriginOS reliability: set Battery to High background power consumption, enable Auto-start, lock app in Recents, and allow Notifications.
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => EmergencyCallNative.openBatteryOptimizationSettings().catch(() => {})}
-              >
-                <Settings size={13} />
-                Battery Settings
-              </button>
-            </div>
-          )}
-
-          <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className={`btn ${autoCallEnabled ? 'btn-secondary' : 'btn-operational'}`}
-              style={{ flex: '1 1 180px' }}
-              onClick={handleToggleAutoCall}
-            >
-              <ShieldCheck size={15} />
-              {autoCallEnabled ? 'Disable Auto Calling' : 'Enable Auto Calling'}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ flex: '1 1 160px' }}
-              onClick={handleRequestCallPermissions}
-            >
-              Request Phone Permission
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <Radio size={13} color="#38BDF8" />
-              {callStateText}
-            </span>
-
-            <button
-              type="button"
-              className="btn btn-emergency btn-sm"
-              disabled={!callConfig?.contact_configured || !nativeAndroid}
-              onClick={() => setConfirmTestCallOpen(true)}
-            >
-              <PhoneCall size={13} />
-              Test Call
-            </button>
-          </div>
-
-          {confirmTestCallOpen && (
-            <div className="notice-banner danger" style={{ flexDirection: 'column', gap: '0.6rem' }}>
-              <div>
-                <strong>Confirm Real Outgoing SIM Test Call:</strong> This will dial{' '}
-                <strong className="mono">{callConfig?.emergency_contact_masked}</strong> using this phone&apos;s SIM card via <code>Intent.ACTION_CALL</code>.
-              </div>
-              <div style={{ display: 'flex', gap: '0.5rem', width: '100%', justifyContent: 'flex-end' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={testCallBusy}
-                  onClick={() => setConfirmTestCallOpen(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-emergency btn-sm"
-                  disabled={testCallBusy}
-                  onClick={handleConfirmedTestCall}
-                >
-                  {testCallBusy ? 'Launching...' : 'Confirm & Place Test Call'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {callError && (
-            <div className="notice-banner danger">
-              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
-              <span>{callError}</span>
-            </div>
-          )}
-
-          {lastCallEvent && (
-            <div className="notice-banner info">
-              <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
-              <span>
-                Last event ({lastCallEvent.time}): <strong>{lastCallEvent.incidentId}</strong> ({lastCallEvent.callRequestId}) — status{' '}
-                <strong className="mono">{lastCallEvent.status}</strong>.
-              </span>
-            </div>
-          )}
-
-          <div className="notice-banner info">
-            <Info size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
-            <span>
-              Places a normal outgoing SIM call via <code>Intent.ACTION_CALL</code> after the 15s cancellation window (never calls for cancelled or simulated incidents) as an attention alert so the recipient checks the emergency SMS. Keep this companion app open and active; Android restricts automatic background or locked-screen activity launches, posting an actionable notification fallback instead.
-            </span>
-          </div>
-        </div>
-      </div>
+      {confirmTestCallOpen && (
+        <TestCallDialog
+          maskedNumber={formatMasked(maskedContact) || 'your emergency contact'}
+          busy={testCallBusy}
+          errorText={callError ? friendlyError(callError) : ''}
+          onCancel={() => setConfirmTestCallOpen(false)}
+          onConfirm={handleConfirmedTestCall}
+        />
+      )}
     </div>
   );
 }

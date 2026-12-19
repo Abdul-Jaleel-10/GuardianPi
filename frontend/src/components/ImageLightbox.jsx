@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, ChevronLeft, ChevronRight, Download, ImageOff } from 'lucide-react';
 import { getImageUrl } from '../services/api';
-import { formatDateTimeString } from '../utils/formatters';
+import { clockTime, shortDate } from '../utils/labels';
 
 export default function ImageLightbox({ image, imagesList = [], onClose, onNavigate }) {
   const [failedSrc, setFailedSrc] = useState(null);
@@ -9,124 +9,79 @@ export default function ImageLightbox({ image, imagesList = [], onClose, onNavig
   const currentIndex = image
     ? imagesList.findIndex((item) => (item.id && image.id ? item.id === image.id : item.filename === image.filename))
     : -1;
-
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex >= 0 && currentIndex < imagesList.length - 1;
 
   useEffect(() => {
-    if (!image) return;
-    const handleKey = (e) => {
+    if (!image) return undefined;
+    const onKey = (e) => {
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowLeft' && hasPrev) onNavigate(imagesList[currentIndex - 1]);
       if (e.key === 'ArrowRight' && hasNext) onNavigate(imagesList[currentIndex + 1]);
     };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [image, currentIndex, hasPrev, hasNext, imagesList, onClose, onNavigate]);
 
   if (!image) return null;
 
-  const label = image.filename || `evidence-frame-${image.id || currentIndex + 1}.jpg`;
   const src = image.url || getImageUrl(image.filename);
-  const isMissing = failedSrc === src;
+  const missing = failedSrc === src;
+  const name = image.filename || `photo-${currentIndex + 1}.jpg`;
 
-  const handleDownload = () => {
-    const link = document.createElement('a');
-    link.href = src;
-    link.download = label;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const download = () => {
+    const a = document.createElement('a');
+    a.href = src;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Evidence Image Viewer" onClick={onClose}>
-      <div className="lightbox-panel" onClick={(e) => e.stopPropagation()}>
-        <div
-          style={{
-            padding: '0.85rem 1.15rem',
-            borderBottom: '1px solid var(--border-color)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '1rem',
-            background: 'var(--bg-sidebar)'
-          }}
-        >
-          <div>
-            <div className="mono" style={{ fontWeight: 600, fontSize: '0.85rem' }}>
-              {image.filename || `Evidence Frame ${currentIndex + 1}`}
-            </div>
-            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-              Captured: {formatDateTimeString(image.timestamp, 'Unknown')} • Frame {currentIndex + 1} of {imagesList.length}
-            </div>
+    <div className="lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer">
+      <div className="lightbox-bar">
+        <div>
+          <div style={{ fontWeight: 600 }}>
+            Photo {currentIndex + 1} of {imagesList.length}
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            {!isMissing && (
-              <button type="button" className="btn btn-secondary btn-sm" onClick={handleDownload}>
-                <Download size={14} />
-                Download
-              </button>
-            )}
-            <button type="button" className="btn-icon" onClick={onClose} aria-label="Close image viewer">
-              <X size={16} />
-            </button>
-          </div>
-        </div>
-
-        <div className="lightbox-stage">
-          {isMissing ? (
-            <div className="evidence-missing">
-              <ImageOff size={36} />
-              <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                Image file not found on server disk
-              </div>
-              <div>SQLite metadata preserved for {label}. Unrelated images are never substituted.</div>
+          {image.timestamp && (
+            <div style={{ fontSize: '0.86rem', color: '#cbd5e1' }}>
+              {shortDate(image.timestamp)}, {clockTime(image.timestamp)}
             </div>
-          ) : (
-            <img
-              src={src}
-              alt={`Evidence frame ${label}`}
-              onError={() => setFailedSrc(src)}
-            />
           )}
         </div>
-
-        <div
-          style={{
-            padding: '0.75rem 1.15rem',
-            borderTop: '1px solid var(--border-color)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            background: 'var(--bg-sidebar)'
-          }}
-        >
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={!hasPrev}
-            onClick={() => hasPrev && onNavigate(imagesList[currentIndex - 1])}
-          >
-            <ChevronLeft size={15} />
-            Previous
-          </button>
-
-          <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-            Use Left / Right arrows to navigate, Esc to close
-          </span>
-
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={!hasNext}
-            onClick={() => hasNext && onNavigate(imagesList[currentIndex + 1])}
-          >
-            Next
-            <ChevronRight size={15} />
+        <div className="row">
+          {!missing && (
+            <button type="button" className="btn btn-icon" onClick={download} aria-label="Download photo">
+              <Download size={18} />
+            </button>
+          )}
+          <button type="button" className="btn btn-icon" onClick={onClose} aria-label="Close" data-autofocus>
+            <X size={20} />
           </button>
         </div>
+      </div>
+
+      <div className="lightbox-stage" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+        {hasPrev && (
+          <button type="button" className="btn btn-icon lightbox-nav prev" onClick={() => onNavigate(imagesList[currentIndex - 1])} aria-label="Previous photo">
+            <ChevronLeft size={22} />
+          </button>
+        )}
+        {missing ? (
+          <div style={{ color: '#cbd5e1', textAlign: 'center' }}>
+            <ImageOff size={40} />
+            <p style={{ marginTop: 8 }}>This photo file is missing from the server.</p>
+          </div>
+        ) : (
+          <img src={src} alt={`Crash scene photo ${currentIndex + 1}`} onError={() => setFailedSrc(src)} />
+        )}
+        {hasNext && (
+          <button type="button" className="btn btn-icon lightbox-nav next" onClick={() => onNavigate(imagesList[currentIndex + 1])} aria-label="Next photo">
+            <ChevronRight size={22} />
+          </button>
+        )}
       </div>
     </div>
   );

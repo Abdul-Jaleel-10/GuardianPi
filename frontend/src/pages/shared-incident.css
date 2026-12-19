@@ -1,0 +1,85 @@
+/* Shared incident page (/i/<token>). Phone-first, one column, big touch targets. */
+
+.si-page { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font-size: 1rem; line-height: 1.5; }
+
+.si-header { background: var(--surface); border-bottom: 1px solid var(--line); }
+.si-header-inner { max-width: 640px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; min-height: 56px; }
+
+.si-main { flex: 1; width: 100%; max-width: 640px; margin: 0 auto; padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 16px; }
+
+/* Bigger touch targets and readable text everywhere on this page */
+.si-page .btn { min-height: 48px; font-size: 1rem; }
+.si-page .btn-sm { min-height: 48px; padding: 8px 16px; font-size: 1rem; }
+.si-page .btn-lg { min-height: 56px; font-size: 1.1rem; }
+.si-page .hint,
+.si-page .step-note { font-size: 1rem; }
+.si-page .pill { font-size: 0.9rem; padding: 4px 12px; }
+.si-page .banner { font-size: 1rem; }
+.si-page .card-pad { padding: 20px; }
+.si-page h2 { font-size: 1.15rem; }
+
+/* Status block */
+.si-status { padding: 20px; border-left-width: 6px; }
+.si-status.si-bad { border-left-color: var(--danger); }
+.si-status.si-warn { border-left-color: #f79009; }
+.si-status.si-ok { border-left-color: var(--ok); }
+.si-status.si-neutral { border-left-color: var(--line-strong); }
+.si-status.si-demo { border-left-color: #7a5af8; }
+.si-pillrow { margin-bottom: 10px; }
+.si-headline { font-size: 1.6rem; line-height: 1.2; letter-spacing: -0.02em; }
+.si-sub { margin-top: 6px; color: var(--text-2); font-size: 1.05rem; }
+.si-meta { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.si-meta dt { font-size: 0.9rem; color: var(--text-3); }
+.si-meta dd { font-weight: 600; overflow-wrap: anywhere; }
+.si-banner-demo { background: #f4f0ff; border-color: #d9d0fb; color: #4a1fb8; }
+
+/* Where */
+.si-place { font-size: 1.25rem; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.si-coords { font-family: var(--mono); font-size: 0.95rem; color: var(--text-2); overflow-wrap: anywhere; }
+.si-where-head { display: flex; gap: 12px; align-items: center; margin-bottom: 4px; }
+.si-where-head .where-pin { width: 40px; height: 40px; }
+
+/* What has been done */
+.si-step-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.si-step-extra { margin-top: 2px; font-size: 1rem; color: var(--text-3); overflow-wrap: anywhere; }
+
+/* Photos */
+.si-page .photos { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.si-page .photo { display: block; width: 100%; cursor: pointer; }
+.si-page .photo-n { font-size: 0.85rem; padding: 3px 10px; }
+.si-page .photo-missing { flex-direction: column; gap: 6px; font-size: 0.95rem; }
+.si-photo-fail { cursor: default; }
+@media (min-width: 520px) { .si-page .photos { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* Hospitals (HospitalPanel in bare mode) */
+.si-hospitals .list-item { padding: 14px 16px; }
+.si-hospitals .list-item .row-wrap { width: 100%; }
+.si-hospitals .list-item .row-wrap .btn { flex: 1 1 0; }
+.si-hospitals .btn-ghost { padding-left: 4px; padding-right: 4px; }
+
+/* Details */
+.si-page details.more > summary { min-height: 56px; font-size: 1.05rem; }
+.si-page details.more .more-body { padding: 16px 20px 20px; }
+.si-page .kv { font-size: 1rem; }
+
+/* Loading and error */
+.si-center { flex: 1; display: grid; place-items: center; text-align: center; padding: 48px 16px; color: var(--text-2); font-size: 1.1rem; }
+.si-center h1 { font-size: 1.15rem; font-weight: 500; color: var(--text-2); letter-spacing: 0; }
+.si-center svg { color: var(--primary); margin-bottom: 12px; }
+.si-skeleton { display: flex; flex-direction: column; gap: 12px; }
+.si-bar { height: 16px; border-radius: 8px; background: var(--line); }
+.si-error { padding: 24px 20px; text-align: left; }
+.si-error-icon { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--warn-soft); color: var(--warn-text); margin-bottom: 14px; }
+.si-error-icon.si-neutral { background: var(--surface-2); color: var(--text-3); border: 1px solid var(--line); }
+.si-error-icon.si-ok { background: var(--ok-soft); color: var(--ok-text); }
+.si-error h1 { font-size: 1.5rem; line-height: 1.25; }
+.si-error p { margin-top: 8px; color: var(--text-2); font-size: 1.05rem; }
+.si-error .btn { margin-top: 20px; }
+
+/* Footer */
+.si-footer { text-align: center; color: var(--text-3); font-size: 0.95rem; display: flex; flex-direction: column; gap: 2px; padding: 4px 0 8px; }
+
+@media (max-width: 380px) {
+  .si-meta { grid-template-columns: 1fr; }
+  .si-headline { font-size: 1.45rem; }
+}

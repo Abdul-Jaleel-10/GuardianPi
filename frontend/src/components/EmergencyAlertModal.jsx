@@ -1,179 +1,108 @@
-import React, { useEffect, useState } from 'react';
-import { AlertOctagon, ShieldCheck, Send, Camera, MapPin, Activity } from 'lucide-react';
-import { getLocationSourceMeta, parseServerTimestamp } from '../utils/formatters';
+import React, { useEffect, useRef, useState } from 'react';
+import { ShieldCheck, Siren } from 'lucide-react';
+import { parseServerTimestamp } from '../utils/formatters';
+import { fmtG, isDemo, locationState, placeName } from '../utils/labels';
 
-export default function EmergencyAlertModal({
-  alertAccident,
-  serverReceivedAtMs,
-  onCancelAlert,
-  onSendSos,
-  busy
-}) {
+const WINDOW_SECONDS = 15;
+const R = 76;
+const C = 2 * Math.PI * R;
+
+export default function EmergencyAlertModal({ alertAccident, serverReceivedAtMs, onCancelAlert, onSendSos, busy }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const dialogRef = useRef(null);
 
-  const isPending = Boolean(
-    alertAccident &&
-    alertAccident.sms_status === 'PENDING' &&
-    alertAccident.status === 'ACTIVE'
-  );
+  const pending = Boolean(alertAccident && alertAccident.sms_status === 'PENDING' && alertAccident.status === 'ACTIVE');
 
   useEffect(() => {
-    if (!isPending) return;
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 500);
-    return () => clearInterval(timer);
-  }, [isPending]);
+    if (!pending) return undefined;
+    const t = setInterval(() => setNowMs(Date.now()), 250);
+    return () => clearInterval(t);
+  }, [pending]);
 
-  if (!isPending) {
-    return null;
-  }
+  useEffect(() => {
+    if (!pending) return undefined;
+    // Move focus into the alert without landing on a button, so a stray Enter or Space
+    // cannot cancel a real emergency. Keep Tab inside the alert.
+    const previous = document.activeElement;
+    dialogRef.current?.focus();
+    const onKey = (e) => {
+      if (e.key === 'Escape') e.preventDefault();
+      if (e.key === 'Tab' && dialogRef.current) {
+        const items = dialogRef.current.querySelectorAll('button:not(:disabled)');
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey && (active === first || active === dialogRef.current)) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('keydown', onKey); previous?.focus?.(); };
+  }, [pending]);
 
-  const deadlineDt = parseServerTimestamp(alertAccident.cancel_deadline);
-  const serverDt = parseServerTimestamp(alertAccident.server_time);
-  const totalWindowSec = 15;
+  if (!pending) return null;
 
+  const deadline = parseServerTimestamp(alertAccident.cancel_deadline);
+  const serverNow = parseServerTimestamp(alertAccident.server_time);
   let secondsLeft = alertAccident.remaining_cancel_seconds ?? 0;
-  if (deadlineDt && serverDt && serverReceivedAtMs) {
-    const clockOffsetMs = serverDt.getTime() - serverReceivedAtMs;
-    const estimatedServerNowMs = nowMs + clockOffsetMs;
-    secondsLeft = Math.max(0, Math.ceil((deadlineDt.getTime() - estimatedServerNowMs) / 1000));
+  if (deadline && serverNow && serverReceivedAtMs) {
+    const offset = serverNow.getTime() - serverReceivedAtMs;
+    secondsLeft = Math.max(0, Math.ceil((deadline.getTime() - (nowMs + offset)) / 1000));
   }
-
-  const progressRatio = Math.max(0, Math.min(1, secondsLeft / totalWindowSec));
-  const radius = 34;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - progressRatio);
-  const imagesCount = alertAccident.images?.length ?? alertAccident.images_count ?? 0;
+  const ratio = Math.max(0, Math.min(1, secondsLeft / WINDOW_SECONDS));
+  const impact = fmtG(alertAccident.accel_g);
+  const loc = locationState(alertAccident);
+  const demo = isDemo(alertAccident);
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Emergency Accident Alert">
-      <div className="modal-panel emergency-panel">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', marginBottom: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <div
-              style={{
-                width: '44px',
-                height: '44px',
-                borderRadius: '8px',
-                background: 'var(--color-emergency)',
-                color: '#fff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0
-              }}
-            >
-              <AlertOctagon size={24} />
-            </div>
-            <div>
-              <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#FCA5A5' }}>
-                Backend-Controlled Cancellation Window
-              </div>
-              <h2 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Potential Crash Detected — <span className="mono">{alertAccident.incident_id}</span>
-              </h2>
-            </div>
+    <div className="scrim" role="presentation">
+      <div ref={dialogRef} tabIndex={-1} className="dialog alert" role="alertdialog" aria-modal="true" aria-labelledby="alert-title" aria-describedby="alert-desc">
+        <div className="dialog-body" style={{ paddingTop: 24, textAlign: 'center' }}>
+          <div className="row" style={{ justifyContent: 'center', color: 'var(--danger-text)', fontWeight: 650 }}>
+            <Siren size={20} aria-hidden="true" />
+            <span>{demo ? 'Demo crash detected' : 'Crash detected'}</span>
           </div>
+          <h2 id="alert-title" style={{ fontSize: '1.5rem', marginTop: 4 }}>Is the rider safe?</h2>
+          <p id="alert-desc" style={{ color: 'var(--text-2)', marginTop: 4 }}>
+            {impact ? `Impact of ${impact}` : 'Impact detected'}
+            {placeName(alertAccident) ? ` near ${placeName(alertAccident)}` : ''}.
+          </p>
 
-          <div className="countdown-ring-wrap" aria-label={`${secondsLeft} seconds remaining`}>
-            <svg width="84" height="84" className="countdown-svg">
+          <div className="countdown" role="timer" aria-label={`${secondsLeft} seconds left to cancel`}>
+            <svg width="168" height="168" viewBox="0 0 168 168" aria-hidden="true">
+              <circle cx="84" cy="84" r={R} fill="none" stroke="#fde4e1" strokeWidth="10" />
               <circle
-                cx="42"
-                cy="42"
-                r={radius}
-                fill="none"
-                stroke="#263244"
-                strokeWidth="6"
-              />
-              <circle
-                cx="42"
-                cy="42"
-                r={radius}
-                fill="none"
-                stroke="#EF4444"
-                strokeWidth="6"
-                strokeLinecap="round"
-                strokeDasharray={circumference}
-                strokeDashoffset={dashOffset}
-                style={{ transition: 'stroke-dashoffset 0.45s linear' }}
+                cx="84" cy="84" r={R} fill="none" stroke="#d92d20" strokeWidth="10" strokeLinecap="round"
+                strokeDasharray={C} strokeDashoffset={C * (1 - ratio)}
+                style={{ transition: 'stroke-dashoffset 0.3s linear' }}
               />
             </svg>
-            <div className="countdown-ring-value">
-              <span className="mono" style={{ fontSize: '1.3rem', fontWeight: 800, color: '#EF4444' }}>
-                {secondsLeft}s
-              </span>
-              <span style={{ fontSize: '0.58rem', fontWeight: 700, color: 'var(--text-muted)' }}>
-                AUTO SOS
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="telemetry-grid" style={{ marginBottom: '0.9rem' }}>
-          <div className="telemetry-box">
-            <div className="telemetry-label" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-              <Activity size={12} color="#F59E0B" />
-              Measured Impact
-            </div>
-            <div className="telemetry-value">
-              {alertAccident.accel_g != null ? `${Number(alertAccident.accel_g).toFixed(2)} g` : 'Legacy Trigger'}
-            </div>
-            <div className="telemetry-sub">
-              {alertAccident.gyro_dps != null ? `Gyro ${Number(alertAccident.gyro_dps).toFixed(1)} °/s` : 'Gyro N/A'}
-              {' • '}
-              {alertAccident.tilt_deg != null ? `Tilt ${Number(alertAccident.tilt_deg).toFixed(1)}°` : 'Tilt N/A'}
+            <div className="countdown-num">
+              <b>{secondsLeft}</b>
+              <span>seconds left</span>
             </div>
           </div>
 
-          <div className="telemetry-box">
-            <div className="telemetry-label" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-              <MapPin size={12} color="#EF4444" />
-              {getLocationSourceMeta(alertAccident).label}
-            </div>
-            <div className="telemetry-value" style={{ fontSize: '0.9rem' }}>
-              {alertAccident.location_name}
-            </div>
-            <div className="telemetry-sub mono">
-              {alertAccident.latitude}, {alertAccident.longitude}
-            </div>
+          <p style={{ color: 'var(--text-2)', marginBottom: 20 }}>
+            {demo
+              ? 'This is a demo. When the time runs out nothing real is sent.'
+              : 'When the time runs out, GuardianPi texts and calls the emergency contact.'}
+          </p>
+
+          <div className="alert-actions">
+            <button type="button" className="btn btn-safe btn-lg" disabled={busy} onClick={() => onCancelAlert(alertAccident.id)}>
+              <ShieldCheck size={20} aria-hidden="true" />
+              I&apos;m safe, cancel
+            </button>
+            <button type="button" className="btn btn-danger btn-lg" disabled={busy} onClick={() => onSendSos(alertAccident.id)}>
+              Send help now
+            </button>
           </div>
 
-          <div className="telemetry-box">
-            <div className="telemetry-label" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-              <Camera size={12} color="#38BDF8" />
-              Evidence Upload
-            </div>
-            <div className="telemetry-value">{imagesCount} / 5</div>
-            <div className="telemetry-sub">Preserved even if cancelled</div>
-          </div>
-        </div>
-
-        <div className="notice-banner" style={{ marginBottom: '1rem' }}>
-          <span>
-            Backend deadline: <strong className="mono">{alertAccident.cancel_deadline}</strong>. If not cancelled before deadline expiration, the Flask server automatically dispatches the Twilio SMS even if this browser is closed.
-          </span>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-          <button
-            type="button"
-            className="btn btn-operational"
-            disabled={busy}
-            onClick={() => onCancelAlert(alertAccident.id)}
-          >
-            <ShieldCheck size={16} />
-            I&apos;m Safe — Cancel Alert
-          </button>
-          <button
-            type="button"
-            className="btn btn-emergency"
-            disabled={busy}
-            onClick={() => onSendSos(alertAccident.id)}
-          >
-            <Send size={15} />
-            Send SOS Immediately
-          </button>
+          {!loc.hasCoords && (
+            <p className="hint" style={{ marginTop: 14 }}>No GPS position is available for this crash.</p>
+          )}
         </div>
       </div>
     </div>

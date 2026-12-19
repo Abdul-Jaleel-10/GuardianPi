@@ -143,7 +143,7 @@ test('Android Companion validates once, displays Paired, avoids redundant settin
     assert.ok(!bodyTextInitial.includes('Automated Voice Playback'));
     assert.ok(!bodyTextInitial.includes('Preview Voice Message'));
     assert.ok(!bodyTextInitial.includes('Test Voice Call (Experimental)'));
-    assert.ok(bodyTextInitial.includes('Test Call'));
+    assert.ok(bodyTextInitial.includes('Make a test call'));
     assert.equal(dom.window.localStorage.getItem('guardianpi_android_voice_enabled'), null);
     assert.equal(dom.window.localStorage.getItem('guardianpi_android_voice_message'), null);
 
@@ -365,8 +365,8 @@ test('Native Android Foreground Service takes over GPS and 3s polling without du
     });
 
     const buttons = Array.from(dom.window.document.querySelectorAll('button'));
-    const startBtn = buttons.find((b) => b.textContent.includes('Start Safety Monitoring'));
-    assert.ok(startBtn, 'Expected Start Safety Monitoring button on native Android UI');
+    const startBtn = buttons.find((b) => b.textContent.includes('Start protection'));
+    assert.ok(startBtn, 'Expected Start protection button on native Android UI');
 
     const pendingBeforeStart = pendingCount;
     await act(async () => {
@@ -378,7 +378,7 @@ test('Native Android Foreground Service takes over GPS and 3s polling without du
 
     assert.equal(startServiceCalls, 1, 'Expected native foreground service start call');
     const txtAfterStart = dom.window.document.body.textContent;
-    assert.ok(txtAfterStart.includes('Service: Active (Foreground)'));
+    assert.ok(txtAfterStart.includes("You're protected"));
     assert.ok(txtAfterStart.includes('Foreground Service'));
 
     // Wait 3.3s and verify JS poll loop stays paused while native service is active (zero duplicate JS polls)
@@ -388,9 +388,9 @@ test('Native Android Foreground Service takes over GPS and 3s polling without du
     assert.equal(pendingCount, pendingBeforeStart, 'JS polling must stay paused while Foreground Service is active');
 
     const stopBtn = Array.from(dom.window.document.querySelectorAll('button')).find((b) =>
-      b.textContent.includes('Stop Safety Monitoring')
+      b.textContent.includes('Stop protection')
     );
-    assert.ok(stopBtn && !stopBtn.disabled, 'Stop Safety Monitoring button must be enabled');
+    assert.ok(stopBtn && !stopBtn.disabled, 'Stop protection button must be enabled');
     await act(async () => {
       stopBtn.click();
     });

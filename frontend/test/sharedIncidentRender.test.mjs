@@ -120,6 +120,12 @@ test('SharedIncidentContent renders full backend incident response without Error
     assert.ok(html.includes('Kilpauk Medical College Hospital'));
     assert.ok(html.includes('/api/shared-incidents/testtok/images/101'));
     assert.ok(html.includes('+91******4321'));
+    assert.ok(html.includes('Open in Maps'));
+    assert.equal((html.match(/<h1[ >]/g) || []).length, 1, 'exactly one h1');
+    for (const jargon of ['Twilio', 'SIM call', 'CALL_INITIATED', 'SUBMITTED', 'ACCEL_THRESHOLD_EXCEEDED', 'MPU6050', 'MOBILE_GPS']) {
+      assert.ok(!html.includes(jargon), `Rendered HTML must not show "${jargon}"`);
+    }
+    assert.ok(html.includes('Needs attention'));
   });
 });
 
@@ -173,11 +179,11 @@ test('SharedIncidentContent handles credit-free test incident without GPS, image
     assert.ok(!html.includes('[object Object]'));
     assert.ok(!html.includes('None,None'));
     assert.ok(html.includes('GPI-20261219-TEST01'));
-    assert.ok(html.includes('Location Unavailable'));
-    assert.ok(html.includes('Skipped — Test Mode'));
-    assert.ok(html.includes('GPS coordinates unavailable for this incident.'));
-    assert.ok(html.includes('No evidence images were captured or uploaded for this incident.'));
-    assert.ok(html.includes('Nearby hospital lookup is unavailable because this incident does not contain GPS coordinates.'));
+    assert.ok(!html.includes('Open in Maps'), 'no map button without coordinates');
+    assert.ok(html.includes('Not sent (test mode)'));
+    assert.ok(html.includes('No GPS position was available. Call the rider.'));
+    assert.ok(html.includes('No photos arrived.'));
+    assert.ok(html.includes('Hospitals cannot be looked up because there is no GPS position for this incident.'));
   });
 });
 
@@ -214,9 +220,9 @@ test('SharedIncidentContent renders LAST_KNOWN_GPS label and timestamp clearly',
       })
     );
 
-    assert.ok(html.includes('Last Known Location (Stale)'));
+    assert.ok(html.includes('The phone was not sending GPS at the time of the crash'));
     assert.ok(html.includes('13.0798022, 80.2317722'));
-    assert.ok(html.includes('GPS fix time:'));
+    assert.ok(html.includes('Last position recorded'));
   });
 });
 
@@ -249,7 +255,7 @@ test('LoginPage and UnauthorizedPage render authentication, session expiry, and 
         noticeReason: null
       })
     );
-    assert.ok(remoteSetupHtml.includes('Initial Operator Account Required'));
+    assert.ok(remoteSetupHtml.includes('first account has to be created on the computer'));
     assert.ok(remoteSetupHtml.includes('python server.py --setup-user'));
 
     const expiredLoginHtml = renderToStaticMarkup(
@@ -259,24 +265,24 @@ test('LoginPage and UnauthorizedPage render authentication, session expiry, and 
         noticeReason: 'SESSION_EXPIRED'
       })
     );
-    assert.ok(expiredLoginHtml.includes('Your remote session has expired'));
-    assert.ok(expiredLoginHtml.includes('Sign In to Dashboard'));
+    assert.ok(expiredLoginHtml.includes('Your session ended'));
+    assert.ok(expiredLoginHtml.includes('Sign in'));
 
     const unauthHtml = renderToStaticMarkup(
       React.createElement(UnauthorizedPage, {
         message: 'Authentication required for dashboard.'
       })
     );
-    assert.ok(unauthHtml.includes('Unauthorized Access'));
+    assert.ok(unauthHtml.includes('Sign in to continue'));
     assert.ok(unauthHtml.includes('Authentication required for dashboard.'));
   });
 });
 
-test('evaluateLiveDeviceSnapshot and DeviceMonitoringPage flag cached data honestly when backend is offline', async () => {
+test('evaluateLiveDeviceSnapshot, Setup and Live pages flag cached data honestly when backend is offline', async () => {
   await withViteSsr(async (vite) => {
     const { evaluateLiveDeviceSnapshot, getCallStatusMeta } = await vite.ssrLoadModule('/src/utils/formatters.js');
-    const { default: DeviceMonitoringPage } = await vite.ssrLoadModule('/src/pages/DeviceMonitoringPage.jsx');
-    const { default: OverviewPage } = await vite.ssrLoadModule('/src/pages/OverviewPage.jsx');
+    const { default: SetupPage } = await vite.ssrLoadModule('/src/pages/SetupPage.jsx');
+    const { default: LivePage } = await vite.ssrLoadModule('/src/pages/LivePage.jsx');
 
     const tapMeta = getCallStatusMeta({ call_status: 'NOTIFICATION_TAPPED' });
     assert.equal(tapMeta.label, 'Notification Tapped');
@@ -311,27 +317,31 @@ test('evaluateLiveDeviceSnapshot and DeviceMonitoringPage flag cached data hones
     assert.equal(offlineEval.mobAgeSeconds, 49);
     assert.equal(offlineEval.mobBadge.text, 'Last Known (Cached — Backend Offline)');
 
-    const monitoringOfflineHtml = renderToStaticMarkup(
-      React.createElement(DeviceMonitoringPage, {
+    const setupOfflineHtml = renderToStaticMarkup(
+      React.createElement(SetupPage, {
         stats: cachedStats,
         backendOnline: false,
         nowMs: baseNow,
-        isRemoteScope: true
+        isRemote: true
       })
     );
-    assert.ok(monitoringOfflineHtml.includes('UNVERIFIED (BACKEND OFFLINE)'));
-    assert.ok(monitoringOfflineHtml.includes('Last Known (Cached — Backend Offline)'));
-    assert.ok(monitoringOfflineHtml.includes('49s old (Cached / Unverified)'));
+    assert.ok(setupOfflineHtml.includes('Not checked'), 'offline state must say status is not checked');
+    assert.ok(setupOfflineHtml.includes('Unreachable'));
+    assert.ok(!setupOfflineHtml.includes('>Online<'), 'must not claim the bike is online while the server is unreachable');
 
-    const overviewOfflineHtml = renderToStaticMarkup(
-      React.createElement(OverviewPage, {
+    const liveOfflineHtml = renderToStaticMarkup(
+      React.createElement(LivePage, {
         stats: cachedStats,
+        live: offlineEval,
         accidents: [],
-        backendOnline: false,
-        nowMs: baseNow
+        nowMs: baseNow,
+        selectedId: null,
+        onSelectId: () => {},
+        onOpenIncident: () => {}
       })
     );
-    assert.ok(overviewOfflineHtml.includes('Unverified (Offline)'));
-    assert.ok(overviewOfflineHtml.includes('Unreachable'));
+    assert.ok(liveOfflineHtml.includes('All clear'));
+    assert.ok(liveOfflineHtml.includes('Not checked'));
+    assert.ok(liveOfflineHtml.includes('Unreachable'));
   });
 });
