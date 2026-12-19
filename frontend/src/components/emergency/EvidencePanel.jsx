@@ -1,20 +1,67 @@
-import React, { useState } from 'react';
-import { Camera, ImageOff } from 'lucide-react';
-import { getImageUrl } from '../../services/api';
+import React, { useRef, useState } from 'react';
+import { Camera, ImageOff, Upload } from 'lucide-react';
+import { getImageUrl, uploadIncidentPhoto } from '../../services/api';
+import { useToast } from '../useToast';
 import { FRAME_TARGET, clockSeconds } from './model';
 
-/** Five evidence slots. Real frames open the shared lightbox; empty slots say so plainly. */
-export default function EvidencePanel({ acc, images, onOpen }) {
+/** Five evidence slots plus follow-up photo upload. Real frames open the shared lightbox. */
+export default function EvidencePanel({ acc, images, onOpen, onUploaded, disabled = false }) {
+  const toast = useToast();
+  const fileRef = useRef(null);
   const [missing, setMissing] = useState({});
+  const [uploading, setUploading] = useState(false);
   const list = images || [];
   const slots = Math.max(FRAME_TARGET, list.length);
   const key = (img) => `${acc.id}:${img.id ?? img.filename}`;
+
+  const handleUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploading(true);
+    try {
+      const res = await uploadIncidentPhoto(acc.id, file);
+      toast?.push?.(
+        res.reanalysis_triggered
+          ? 'Photo uploaded. Re-running severity check…'
+          : 'Photo uploaded.',
+        'ok'
+      );
+      if (onUploaded) await onUploaded();
+    } catch (err) {
+      toast?.push?.(err.message || 'Could not upload photo.', 'bad');
+    } finally {
+      setUploading(false);
+    }
+  };
 
   return (
     <section className="em-sec" aria-labelledby="em-evid-title">
       <div className="em-sec-head">
         <h3 id="em-evid-title"><Camera size={15} aria-hidden="true" /> Evidence frames</h3>
-        <span className="em-count num"><b>{list.length}</b> of {FRAME_TARGET} stored</span>
+        <div className="em-evid-head-actions">
+          <span className="em-count num"><b>{list.length}</b> of {FRAME_TARGET} stored</span>
+          {onUploaded && (
+            <>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="sr-only"
+                onChange={handleUpload}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm no-print"
+                disabled={disabled || uploading}
+                onClick={() => fileRef.current?.click()}
+              >
+                <Upload size={13} aria-hidden="true" />
+                {uploading ? 'Uploading…' : 'Upload photo'}
+              </button>
+            </>
+          )}
+        </div>
       </div>
       <ul className="em-frames">
         {Array.from({ length: slots }).map((_, i) => {

@@ -298,6 +298,20 @@ function StatusCard({ incident, nowMs }) {
       </div>
       <h1 id="si-title" className="si-headline">{view.title}</h1>
       {view.sub && <p className="si-sub">{view.sub}</p>}
+      {incident.severity_level && incident.severity_level !== 'UNASSESSED' && incident.severity_level !== 'PENDING' && (
+        <div className={`si-badge ${incident.severity_level === 'HIGH' || incident.severity_level === 'FAILED_FALLBACK' ? 'bad' : 'warn'}`} style={{ marginTop: 10 }}>
+          {incident.severity_level === 'FAILED_FALLBACK'
+            ? 'Severity: HIGH (fail-safe) · Emergency hospital recommended'
+            : incident.severity_level === 'HIGH'
+              ? 'Severity: HIGH · Emergency hospital / ambulance recommended'
+              : incident.recommended_action === 'POLICE_STATION'
+                ? 'Severity: MEDIUM · Police station / minor report recommended'
+                : 'Severity: MEDIUM · Trauma clinic recommended'}
+        </div>
+      )}
+      {incident.severity_summary && (
+        <p className="si-muted" style={{ marginTop: 6 }}>{safeText(incident.severity_summary, '')}</p>
+      )}
 
       {(clock || ago || fallbackWhen) && (
         <dl className="si-when">
@@ -548,12 +562,16 @@ function PhotosCard({ incident, images, failed, onFail, onOpen }) {
 }
 
 function HospitalsCard({ incident, hasCoords, hospitalsData, hospitalsLoading, onRefreshHospitals }) {
+  const ftype = hospitalsData?.facility_type || incident?.recommended_facility_type || 'hospital';
+  const title = hospitalsData?.facility_label || (
+    ftype === 'police' ? 'Nearby police stations' : ftype === 'clinic' ? 'Nearby trauma clinics' : 'Nearby hospitals'
+  );
   return (
     <section className="si-card" aria-labelledby="si-hosp">
-      <SectionTitle icon={Hospital} id="si-hosp" tone="neutral">Nearby hospitals</SectionTitle>
+      <SectionTitle icon={Hospital} id="si-hosp" tone="neutral">{title}</SectionTitle>
       <SharedIncidentErrorBoundary
         inline
-        fallbackTitle="Hospitals could not be shown"
+        fallbackTitle="Nearby places could not be shown"
         fallbackMessage="The rest of this page still works."
       >
         {hasCoords ? (
@@ -564,7 +582,13 @@ function HospitalsCard({ incident, hasCoords, hospitalsData, hospitalsLoading, o
             onRefresh={onRefreshHospitals}
           />
         ) : (
-          <p className="si-muted">Hospitals cannot be looked up because there is no GPS position for this incident.</p>
+          <p className="si-muted">
+            {ftype === 'police'
+              ? 'Police stations cannot be looked up because there is no GPS position for this incident.'
+              : ftype === 'clinic'
+                ? 'Trauma clinics cannot be looked up because there is no GPS position for this incident.'
+                : 'Hospitals cannot be looked up because there is no GPS position for this incident.'}
+          </p>
         )}
       </SharedIncidentErrorBoundary>
     </section>

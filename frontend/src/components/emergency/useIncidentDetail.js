@@ -35,22 +35,35 @@ export function useIncidentDetail(id, polling) {
   return { detail: mine ? state.data : null, failed: mine && state.failed, loadedAt: mine ? state.at : 0, reload: load };
 }
 
-/** Nearby hospitals for the selected incident. Fetched once per incident, never polled. */
-export function useHospitals(id) {
-  const [state, setState] = useState({ id: null, data: null, loading: false });
+/** Nearby facilities (hospitals, trauma clinics, or police stations) for the selected incident. */
+export function useHospitals(id, facilityType = null) {
+  const [state, setState] = useState({ id: null, type: null, data: null, loading: false });
   const seq = useRef(0);
 
-  const load = useCallback(async (force = false) => {
+  const load = useCallback(async (force = false, overrideType = undefined) => {
     if (id == null) return;
+    const reqType = overrideType !== undefined ? overrideType : facilityType;
     const mine = ++seq.current;
-    setState((s) => ({ id, data: s.id === id ? s.data : null, loading: true }));
+    setState((s) => ({
+      id,
+      type: reqType,
+      data: s.id === id && s.type === reqType ? s.data : null,
+      loading: true
+    }));
     try {
-      const data = await fetchAccidentHospitals(id, force);
-      if (seq.current === mine) setState({ id, data, loading: false });
+      const data = await fetchAccidentHospitals(id, force, reqType);
+      if (seq.current === mine) setState({ id, type: reqType, data, loading: false });
     } catch (err) {
-      if (seq.current === mine) setState({ id, data: { available: false, hospitals: [], error: err.message || 'Hospital lookup failed.' }, loading: false });
+      if (seq.current === mine) {
+        setState({
+          id,
+          type: reqType,
+          data: { available: false, facility_type: reqType || 'hospital', hospitals: [], error: err.message || 'Facility lookup failed.' },
+          loading: false
+        });
+      }
     }
-  }, [id]);
+  }, [id, facilityType]);
 
   useEffect(() => {
     const t = setTimeout(() => load(false), 0);
@@ -58,5 +71,9 @@ export function useHospitals(id) {
   }, [load]);
 
   const mine = state.id === id;
-  return { data: mine ? state.data : null, loading: mine ? state.loading : true, reload: () => load(true) };
+  return {
+    data: mine ? state.data : null,
+    loading: mine ? state.loading : true,
+    reload: (overrideType) => load(true, overrideType)
+  };
 }

@@ -65,6 +65,28 @@ export function buildStages(acc, timeline, images) {
     add({ key: 'evidence', order: 2, ts: null, after: 'detected', state: 'off', title: 'Evidence frames', detail: 'Not recorded. No camera frames have arrived.' });
   }
 
+  // 3b. AI severity triage events
+  const sevEvents = ofType([
+    'SEVERITY_ANALYSIS_STARTED', 'SEVERITY_CLASSIFIED', 'SEVERITY_SENSOR_FLOOR_APPLIED',
+    'SEVERITY_HIGH_FAST_TRACK', 'SEVERITY_FAILED_FALLBACK', 'SEVERITY_OVERRIDDEN'
+  ]);
+  sevEvents.forEach((l, i) => {
+    const base = { key: `severity_${l.id ?? i}`, order: 3.5, ts: l.timestamp };
+    if (l.event_type === 'SEVERITY_ANALYSIS_STARTED') {
+      add({ ...base, title: 'Severity analysis started', detail: clean(l.description) });
+    } else if (l.event_type === 'SEVERITY_HIGH_FAST_TRACK') {
+      add({ ...base, state: 'bad', tone: 'bad', title: '15-second wait skipped (HIGH severity)', detail: clean(l.description) });
+    } else if (l.event_type === 'SEVERITY_SENSOR_FLOOR_APPLIED') {
+      add({ ...base, state: 'bad', tone: 'bad', title: 'Sensor safety floor enforced HIGH', detail: clean(l.description) });
+    } else if (l.event_type === 'SEVERITY_FAILED_FALLBACK') {
+      add({ ...base, state: 'warn', tone: 'warn', title: 'Severity check failed (fail-safe HIGH)', detail: clean(l.description) });
+    } else if (l.event_type === 'SEVERITY_OVERRIDDEN') {
+      add({ ...base, state: 'info', tone: 'info', title: 'Severity manually overridden', detail: clean(l.description) });
+    } else {
+      add({ ...base, tone: l.status === 'danger' ? 'bad' : 'warn', title: 'Severity classified', detail: clean(l.description) });
+    }
+  });
+
   // 4. GPS snapshot
   const gpsLog = firstOf(['LOCATION_SNAPSHOT', 'LOCATION_LAST_KNOWN', 'LOCATION_UNAVAILABLE', 'LOCATION_FALLBACK']);
   if (gpsLog) {

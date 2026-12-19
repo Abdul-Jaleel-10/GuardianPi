@@ -90,7 +90,7 @@ _CALL_ID_PATTERN = r"[A-Za-z0-9\-_]{3,64}"
 _SHARE_TOKEN_PATTERN = r"[A-Za-z0-9\-_]{16,64}"
 _SAFE_IMAGE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}\.(jpg|jpeg|png|webp)$", re.IGNORECASE)
 _SCOPE_B_OPERATOR_POST_RE = re.compile(
-    r"^/api/accidents/\d+/(acknowledge|assistance-arranged|resolve|verify-sms|cancel|send-sos)$"
+    r"^/api/accidents/\d+/(acknowledge|assistance-arranged|resolve|verify-sms|cancel|send-sos|images|analyze-severity|severity-override)$"
 )
 
 _rate_limit_lock = threading.Lock()
@@ -275,7 +275,12 @@ def proxy_scope_b_operator_action(accident_id, action):
         return _attach_shared_security_headers(
             jsonify({"success": False, "authenticated": False, "error": "Authentication required."})
         ), 401
-    return _proxy_scope_b_to_backend(upstream_timeout=15)
+    if request.path.endswith("/images"):
+        content_len = request.content_length or 0
+        if content_len > 6 * 1024 * 1024:
+            return _attach_shared_security_headers(jsonify({"error": "Image upload exceeds 6 MB limit."})), 413
+    timeout = 35 if (request.path.endswith("/analyze-severity") or request.path.endswith("/images")) else 15
+    return _proxy_scope_b_to_backend(upstream_timeout=timeout)
 
 
 @gateway_app.route("/images/<path:filename>", methods=["GET", "POST", "PUT", "DELETE"])

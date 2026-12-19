@@ -2290,6 +2290,170 @@ class GuardianPiTestCase(unittest.TestCase):
         self.assertNotIn(token, logs_text)
         self.assertNotIn("test_auth_token", logs_text)
 
+    def test_41_severity_analyzer_normalization_sensor_floor_and_fail_safe(self):
+        import severity_analyzer
+
+        # 1) Markdown-fenced JSON parsing + stray LOW coerced safely to MEDIUM
+        raw = '```json\n{"severity":"LOW","confidence":0.6,"summary":"minor bump","recommended_action":"POLICE_STATION"}\n```'
+        parsed = severity_analyzer.extract_json_object(raw)
+        norm = severity_analyzer.normalize_decision(parsed, sensor_data={"accel_g": 3.5})
+        self.assertEqual(norm["severity_level"], "MEDIUM")
+        self.assertEqual(norm["recommended_action"], "POLICE_STATION")
+        self.assertEqual(norm["recommended_facility_type"], "police")
+        self.assertFalse(norm["sensor_floor_applied"])
+
+        # 2) Sensor safety floor forces MEDIUM -> HIGH when accel_g >= 8.0
+        norm_floor = severity_analyzer.normalize_decision(
+            {"severity": "MEDIUM", "confidence": 0.7, "summary": "bike upright"},
+            sensor_data={"accel_g": 9.2},
+        )
+        self.assertEqual(norm_floor["severity_level"], "HIGH")
+        self.assertEqual(norm_floor["recommended_action"], "EMERGENCY_HOSPITAL")
+        self.assertEqual(norm_floor["recommended_facility_type"], "hospital")
+        self.assertTrue(norm_floor["sensor_floor_applied"])
+
+        # 3) Missing photos / API failure fails safe to FAILED_FALLBACK (effective HIGH)
+        fallback = severity_analyzer.analyze_incident_severity(
+            {"id": 1, "incident_id": "GPI-TEST-1", "accel_g": 4.0},
+            [],
+            database.IMAGES_DIR,
+        )
+        self.assertEqual(fallback["severity_level"], "FAILED_FALLBACK")
+        self.assertEqual(fallback["effective_severity"], "HIGH")
+        self.assertEqual(fallback["recommended_facility_type"], "hospital")
+        self.assertTrue(fallback["is_fallback"])
+
+    def test_42_severity_high_fast_track_skips_15s_window_and_cancel_race(self):
+        from unittest import mock
+        # Enable severity detection with instant mock provider
+        with mock.patch.dict(
+            os.environ,
+            {
+                "SEVERITY_ENABLED": "true",
+                "SEVERITY_PROVIDER": "mock",
+                "SEVERITY_HIGH_SKIPS_CANCEL_WINDOW": "true",
+                "SEVERITY_DEBOUNCE_SECONDS": "60",
+            },
+        ):
+            reg = self.client.post(
+                "/api/accidents/register",
+                json={"device_id": "ESP32-CAM-01", "accel_g": 7.5, "tilt_deg": 75.0},
+            )
+            self.assertEqual(reg.status_code, 201)
+            acc_id = reg.get_json()["accident_id"]
+            self.assertEqual(reg.get_json()["sms_status"], "PENDING")
+
+            # Attach photo so mock analyzer inspects image & classifies HIGH
+            up = self.client.post(
+                f"/upload?accident_id={acc_id}",
+                data=b"\xff\xd8\xff\xe0" + b"MOCKJPEGDATA" * 10,
+                content_type="image/jpeg",
+            )
+            self.assertEqual(up.status_code, 200)
+            server._cancel_severity_timer(acc_id)
+
+            # Run severity analysis synchronously -> must fast-track skip 15s window
+            an = self.client.post(f"/api/accidents/{acc_id}/analyze-severity", json={})
+            self.assertEqual(an.status_code, 200)
+            acc = an.get_json()["accident"]
+            self.assertEqual(acc["severity_level"], "HIGH")
+            self.assertEqual(acc["severity_policy_applied"], "HIGH_FAST_TRACK_SOS")
+            self.assertEqual(acc["sms_status"], "SUBMITTED")
+            self.assertEqual(acc["call_status"], "PENDING")
+            sent_body = self.mock_twilio.messages.create.call_args.kwargs["body"]
+            self.assertIn("[HIGH]", sent_body)
+
+            # Uploading a later photo MUST re-analyze without sending a duplicate SMS
+            sms_calls_before = self.mock_twilio.messages.create.call_count
+            import io
+            later = self.client.post(
+                f"/api/accidents/{acc_id}/images?sync=1",
+                data={"image": (io.BytesIO(b"\xff\xd8\xff\xe0" + b"LATERJPEG" * 10), "after.jpg")},
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(later.status_code, 201)
+            self.assertEqual(self.mock_twilio.messages.create.call_count, sms_calls_before)
+            self.assertEqual(len(later.get_json()["accident"]["severity_assessments"]), 2)
+            self.assertEqual(later.get_json()["accident"]["images"][-1]["source"], "LATER_UPLOAD")
+
+    def test_43_severity_medium_policy_override_and_facility_types(self):
+        from unittest import mock
+        with mock.patch.dict(
+            os.environ,
+            {
+                "SEVERITY_ENABLED": "true",
+                "SEVERITY_PROVIDER": "mock",
+                "SEVERITY_MEDIUM_AUTO_CALL": "false",
+                "SEVERITY_DEBOUNCE_SECONDS": "60",
+            },
+        ):
+            reg = self.client.post(
+                "/api/accidents/register",
+                json={"device_id": "ESP32-CAM-01", "accel_g": 4.0, "tilt_deg": 20.0, "latitude": 12.871, "longitude": 80.223},
+            )
+            acc_id = reg.get_json()["accident_id"]
+            self.client.post(
+                f"/upload?accident_id={acc_id}",
+                data=b"\xff\xd8\xff\xe0" + b"MOCKJPEGDATA" * 10,
+                content_type="image/jpeg",
+            )
+            server._cancel_severity_timer(acc_id)
+
+            # Mock analysis classifies MEDIUM -> keeps 15s window open (sms_status stays PENDING)
+            an = self.client.post(f"/api/accidents/{acc_id}/analyze-severity", json={})
+            self.assertEqual(an.status_code, 200)
+            acc = an.get_json()["accident"]
+            self.assertEqual(acc["severity_level"], "MEDIUM")
+            self.assertEqual(acc["recommended_facility_type"], "clinic")
+            self.assertEqual(acc["sms_status"], "PENDING")
+
+            # Dispatch after timeout -> MEDIUM sends SMS but skips auto SIM call
+            server._dispatch_sms_for_accident(acc_id, trigger_source="AUTO_TIMEOUT")
+            detail = self.client.get(f"/api/accidents/{acc_id}").get_json()["accident"]
+            self.assertEqual(detail["sms_status"], "SUBMITTED")
+            self.assertEqual(detail["call_status"], "SKIPPED_SEVERITY")
+            self.assertEqual(detail["severity_policy_applied"], "MEDIUM_SMS_NO_CALL")
+            sent_body = self.mock_twilio.messages.create.call_args.kwargs["body"]
+            self.assertIn("[MEDIUM]", sent_body)
+
+            # Operator override rejects LOW with 400
+            bad_ov = self.client.post(
+                f"/api/accidents/{acc_id}/severity-override",
+                json={"severity_level": "LOW"},
+            )
+            self.assertEqual(bad_ov.status_code, 400)
+
+            # Operator override accepts MEDIUM -> POLICE_STATION
+            good_ov = self.client.post(
+                f"/api/accidents/{acc_id}/severity-override",
+                json={"severity_level": "MEDIUM", "recommended_action": "POLICE_STATION", "note": "minor scrape"},
+            )
+            self.assertEqual(good_ov.status_code, 200)
+            self.assertEqual(good_ov.get_json()["accident"]["recommended_facility_type"], "police")
+
+            # Facility lookup isolates cache keys across hospital / clinic / police
+            fake_overpass = mock.Mock()
+            fake_overpass.status_code = 200
+            fake_overpass.json.return_value = {
+                "elements": [{"lat": 12.871, "lon": 80.223, "tags": {"name": "Test Station"}}]
+            }
+            with mock.patch("server.requests.post", return_value=fake_overpass) as mock_post:
+                r_pol = self.client.get(f"/api/accidents/{acc_id}/hospitals?type=police")
+                self.assertEqual(r_pol.status_code, 200)
+                self.assertEqual(r_pol.get_json()["facility_type"], "police")
+                self.assertIn('"amenity"="police"', mock_post.call_args.kwargs["data"]["data"])
+
+                r_cli = self.client.get(f"/api/accidents/{acc_id}/hospitals?type=clinic")
+                self.assertEqual(r_cli.status_code, 200)
+                self.assertEqual(r_cli.get_json()["facility_type"], "clinic")
+                self.assertIn('"amenity"="clinic"', mock_post.call_args.kwargs["data"]["data"])
+
+            # Gateway Scope B rejects unauthenticated POST to new severity endpoints
+            gw_client = companion_gateway.gateway_app.test_client()
+            for ep in (f"/api/accidents/{acc_id}/analyze-severity", f"/api/accidents/{acc_id}/severity-override"):
+                resp = gw_client.post(ep, json={})
+                self.assertEqual(resp.status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

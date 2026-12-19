@@ -148,6 +148,15 @@ export function sigOf(acc) {
   return acc ? `${acc.status}|${acc.response_status}|${acc.sms_status}` : '';
 }
 
+export function severityBadgeMeta(acc) {
+  const level = String(acc?.severity_level || 'UNASSESSED').toUpperCase();
+  if (level === 'HIGH') return { key: 'high', tone: 'bad', label: 'High severity' };
+  if (level === 'MEDIUM') return { key: 'medium', tone: 'warn', label: 'Medium severity' };
+  if (level === 'PENDING') return { key: 'pending', tone: 'info', label: 'Analyzing photos' };
+  if (level === 'FAILED_FALLBACK') return { key: 'fallback', tone: 'bad', label: 'High (fail-safe)' };
+  return { key: 'unassessed', tone: '', label: 'Unassessed' };
+}
+
 /** What the operator can do now. Mirrors the server's lifecycle; nothing here is automatic. */
 export function actionPlan(acc) {
   if (!acc) return { mode: 'none' };

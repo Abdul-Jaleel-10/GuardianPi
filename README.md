@@ -180,7 +180,12 @@ Copy `.env.example` to `.env`. `.env` is git-ignored; never commit it.
 | `LOGIN_RATE_LIMIT_MAX_ATTEMPTS`, `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | `10`, `300` | Per-IP login rate limit |
 | `REQUIRE_LOCAL_AUTH` | `false` | Require login even on localhost (same as `--require-local-auth`) |
 | `PUBLIC_BASE_URL` | empty | Trusted public HTTPS address used in text messages. Normally set from the dashboard (Device Monitoring, Gateway and public URL) |
-| `HOSPITAL_CACHE_TTL_SECONDS`, `OVERPASS_API_URL` | `900`, public Overpass | Hospital lookup cache and endpoint |
+| `HOSPITAL_CACHE_TTL_SECONDS`, `OVERPASS_API_URL` | `900`, public Overpass | Facility lookup cache and endpoint (hospitals, trauma clinics, police stations) |
+| `SEVERITY_ENABLED`, `SEVERITY_PROVIDER`, `SEVERITY_MODEL` | `false`, `mock`, `gemini-2.5-flash` | Enable photo + sensor severity detection (`mock`, `gemini`, `openai`, `ollama`) |
+| `SEVERITY_API_KEY` (`GEMINI_API_KEY` / `OPENAI_API_KEY`) | empty | API key for cloud vision LLM providers (not needed for `mock` or local `ollama`) |
+| `SEVERITY_HIGH_SKIPS_CANCEL_WINDOW` | `true` | Skip remaining 15 s cancel window immediately when photo analysis confirms `HIGH` severity |
+| `SEVERITY_SENSOR_HIGH_FLOOR_G`, `SEVERITY_WAIT_GRACE_SECONDS` | `8.0`, `5` | Extreme impact floor forcing `HIGH` severity, and max extra wait if analysis is still running at deadline |
+| `SEVERITY_MEDIUM_AUTO_CALL` | `false` | When `false`, `MEDIUM` incidents send `[MEDIUM]` SMS without auto SIM call (operator can override/escalate) |
 | `GUARDIANPI_BACKEND_URL` | `http://127.0.0.1:5000` | Where the gateway forwards to |
 | `COMPANION_GATEWAY_PORT` | `5050` | Gateway port |
 | `GUARDIANPI_DB_FILE`, `GUARDIANPI_IMAGES_DIR` | repo defaults | Override database and image locations |
@@ -263,7 +268,7 @@ Grouped by use. See the route decorators in `server.py` for the complete list.
 |---|---|
 | Hardware (LAN) | `POST /upload`, `POST /api/accidents/register`, `POST /api/device/heartbeat` |
 | Dashboard data | `GET /api/stats`, `/api/accidents`, `/api/accidents/<id>`, `/api/accidents/<id>/hospitals`, `/api/logs`, `/api/device/status`, `/images/<file>` |
-| Incident actions | `POST /api/accidents/<id>/cancel`, `send-sos`, `verify-sms`, `acknowledge`, `assistance-arranged`, `resolve` |
+| Incident actions | `POST /api/accidents/<id>/cancel`, `send-sos`, `verify-sms`, `acknowledge`, `assistance-arranged`, `resolve`, `images` (later photo upload), `analyze-severity`, `severity-override` |
 | Sharing | `POST /api/accidents/<id>/share-link`, `revoke-share-tokens` (local only); `GET /api/shared-incidents/<token>` (+ `/hospitals`, `/images/<id>`) |
 | Phone companion | `GET/POST /api/mobile-location`, `/api/mobile-location/stop`, `/api/mobile-calls/config`, `/pending`, `/<id>/claim`, `/<id>/ack`, `/<id>/notification-authorize` |
 | Configuration (local) | `GET /api/location/status`, `POST /api/location/rotate-token`, `POST /api/location/public-url`, `GET /api/location/public-url/check` |
