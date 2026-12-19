@@ -104,6 +104,13 @@ export default function ActionPanel({
         />
       )}
 
+      {acc.call_status === 'SKIPPED_SEVERITY' && plan.mode === 'work' && (
+        <div className="banner info" role="status">
+          <Siren size={16} aria-hidden="true" />
+          <span>Automatic SIM call was skipped for MEDIUM severity. Override to HIGH in Severity assessment below if urgent escalation is needed.</span>
+        </div>
+      )}
+
       {plan.mode === 'work' && (() => {
         const p = PRIMARY[plan.primary];
         const Icon = p.icon;

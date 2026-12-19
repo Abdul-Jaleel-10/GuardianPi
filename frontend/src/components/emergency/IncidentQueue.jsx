@@ -1,7 +1,7 @@
 import React, { useMemo, useRef } from 'react';
 import { Search, Camera, MessageSquare, PhoneCall, FlaskConical, Cpu, FileClock } from 'lucide-react';
 import { incidentState, isDemo, messageState, callState, fmtG, timeAgo } from '../../utils/labels';
-import { FILTERS, SORTS, FRAME_TARGET, clockSeconds, dayLabel, filterCounts, matchesFilter, searchHaystack, sortIncidents, sourceInfo } from './model';
+import { FILTERS, SORTS, FRAME_TARGET, clockSeconds, dayLabel, filterCounts, matchesFilter, searchHaystack, severityBadgeMeta, sortIncidents, sourceInfo } from './model';
 
 const TONE_CLASS = { bad: 'bad', warn: 'warn', ok: 'ok', info: 'info', '': 'off' };
 
@@ -19,6 +19,7 @@ const Row = React.memo(function Row({ acc, selected, nowMs, onSelect }) {
   const frames = acc.images?.length ?? acc.images_count ?? 0;
   const urgent = acc.status === 'ACTIVE' && !isDemo(acc) && (state.key === 'new' || state.key === 'deciding');
   const impact = fmtG(acc.accel_g);
+  const sev = severityBadgeMeta(acc);
 
   return (
     <li>
@@ -55,6 +56,7 @@ const Row = React.memo(function Row({ acc, selected, nowMs, onSelect }) {
         </span>
         <span className="em-row-foot">
           <SourceTag acc={acc} />
+          {sev.key !== 'unassessed' && <span className={`pill em-tag ${sev.tone}`}>{sev.key === 'high' || sev.key === 'fallback' ? 'HIGH' : sev.key === 'medium' ? 'MEDIUM' : '…'}</span>}
           {acc.status === 'ACTIVE' && <span className="em-ago">{timeAgo(acc.timestamp, nowMs)}</span>}
         </span>
       </button>

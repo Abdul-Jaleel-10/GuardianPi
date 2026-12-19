@@ -331,3 +331,25 @@
 .em-meta { max-width: none; flex: 0 1 auto; overflow: hidden; }
 .em-meta:first-child { flex-shrink: 0; }
 .em-meta-t { overflow: hidden; text-overflow: ellipsis; }
+
+/* Severity assessment & facility tabs */
+.em-sev-wrap { grid-column: 1 / -1; }
+.em-sev-card { display: flex; flex-direction: column; gap: var(--s-3); }
+.em-sev-banner { margin: 0; }
+.em-sev-body { display: flex; flex-direction: column; gap: var(--s-3); }
+.em-sev-decision { display: flex; gap: var(--s-2); align-items: flex-start; padding: var(--s-2) var(--s-3); border-radius: var(--r-sm); background: var(--surface-2, #f4f5f7); }
+.em-sev-decision b { display: block; font-size: var(--fs-sm); }
+.em-sev-decision p { margin: 2px 0 0; }
+.em-sev-summary { margin: 0; font-size: var(--fs-sm); line-height: 1.45; }
+.em-sev-meta { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); font-size: var(--fs-xs); color: var(--text-2); align-items: center; }
+.em-sev-clues { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-xs); }
+.em-sev-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+.em-sev-override { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2, #f4f5f7); }
+.em-sev-override-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s-2); }
+.em-sev-override label { display: flex; flex-direction: column; gap: 4px; }
+.em-sev-history-wrap { border-top: 1px solid var(--line); padding-top: var(--s-2); }
+.em-sev-history { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.em-sev-history li { display: flex; gap: var(--s-2); align-items: flex-start; font-size: var(--fs-xs); }
+.em-sev-hist-text { flex: 1; min-width: 0; }
+.em-fac-tabs { display: flex; flex-wrap: wrap; gap: var(--s-1); margin-bottom: var(--s-2); }
+.em-evid-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }

@@ -83,9 +83,25 @@ def _migrate_schema(conn):
         ("call_claimed_at", "TEXT"),
         ("call_initiated_at", "TEXT"),
         ("call_error", "TEXT"),
+        ("severity_level", "TEXT NOT NULL DEFAULT 'UNASSESSED'"),
+        ("severity_source", "TEXT"),
+        ("severity_confidence", "REAL"),
+        ("severity_summary", "TEXT"),
+        ("recommended_action", "TEXT"),
+        ("recommended_facility_type", "TEXT"),
+        ("severity_model", "TEXT"),
+        ("severity_analyzed_at", "TEXT"),
+        ("severity_error", "TEXT"),
+        ("severity_images_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("severity_policy_applied", "TEXT"),
+        ("severity_sensor_floor_applied", "INTEGER NOT NULL DEFAULT 0"),
     ]
     for col_name, col_def in acc_migrations:
         _add_column_if_missing(cursor, "accidents", acc_cols, col_name, col_def)
+
+    # Migrate images table
+    img_cols = _get_existing_columns(cursor, "images")
+    _add_column_if_missing(cursor, "images", img_cols, "source", "TEXT NOT NULL DEFAULT 'ESP32_CAM'")
 
     # Migrate event_logs table
     log_cols = _get_existing_columns(cursor, "event_logs")
@@ -255,7 +271,7 @@ def _migrate_schema(conn):
             (env_token, default_dev),
         )
 
-    # Hospital Overpass cache table
+    # Hospital / clinic / police Overpass cache table
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS hospital_cache (
         coord_key TEXT PRIMARY KEY,
@@ -263,6 +279,34 @@ def _migrate_schema(conn):
         fetched_at TEXT NOT NULL
     )
     """)
+
+    # Append-only audit history of AI severity assessments & operator overrides
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS severity_assessments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        accident_id INTEGER NOT NULL,
+        incident_id TEXT NOT NULL,
+        severity_level TEXT NOT NULL,
+        recommended_action TEXT NOT NULL,
+        recommended_facility_type TEXT NOT NULL,
+        confidence REAL,
+        summary TEXT,
+        findings_json TEXT,
+        sensor_floor_applied INTEGER NOT NULL DEFAULT 0,
+        model_name TEXT,
+        provider TEXT,
+        source TEXT NOT NULL,
+        trigger_reason TEXT,
+        image_ids_json TEXT,
+        latency_ms INTEGER,
+        error_message TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (accident_id) REFERENCES accidents (id) ON DELETE CASCADE
+    )
+    """)
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_severity_assessments_accident ON severity_assessments(accident_id, id DESC)"
+    )
 
     # Backfill incident_id, location_source, and historical call_status safely
     cursor.execute("SELECT id, timestamp, is_simulated, status, sms_status, response_status, location_source, call_status, call_request_id FROM accidents")

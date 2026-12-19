@@ -22,8 +22,11 @@ export default function SharedHospitals({ data, loading, incident, onRefresh }) 
   const all = (Array.isArray(data?.hospitals) ? data.hospitals : []).slice(0, 5);
   const shown = showAll ? all : all.slice(0, 3);
   const available = Boolean(data?.available);
-  const mapsSearch = httpsOnly(data?.google_maps_search_url) || `https://www.google.com/maps/search/hospital/@${encodeURIComponent(lat)},${encodeURIComponent(lon)},14z`;
-  const errorText = typeof data?.error === 'string' && data.error ? data.error : 'Hospital information is not available right now.';
+  const ftype = data?.facility_type || incident?.recommended_facility_type || 'hospital';
+  const noun = ftype === 'police' ? 'police stations' : ftype === 'clinic' ? 'trauma clinics' : 'hospitals';
+  const mapsQuery = ftype === 'police' ? 'police+station' : ftype === 'clinic' ? 'trauma+clinic' : 'hospital';
+  const mapsSearch = httpsOnly(data?.google_maps_search_url) || `https://www.google.com/maps/search/${mapsQuery}/@${encodeURIComponent(lat)},${encodeURIComponent(lon)},14z`;
+  const errorText = typeof data?.error === 'string' && data.error ? data.error : `Nearby ${noun} information is not available right now.`;
 
   return (
     <div className="si-hosp">
@@ -35,7 +38,7 @@ export default function SharedHospitals({ data, loading, incident, onRefresh }) 
 
       {loading && all.length === 0 && (
         <p className="si-muted" role="status">
-          <RefreshCw size={15} className="spin" aria-hidden="true" /> Looking for hospitals nearby…
+          <RefreshCw size={15} className="spin" aria-hidden="true" /> Looking for {noun} nearby…
         </p>
       )}
 
@@ -90,7 +93,7 @@ export default function SharedHospitals({ data, loading, incident, onRefresh }) 
         </button>
       )}
 
-      {available && all.length === 0 && !loading && <p className="si-muted">No hospitals were found within 10 km.</p>}
+      {available && all.length === 0 && !loading && <p className="si-muted">No {noun} were found within 10 km.</p>}
 
       {!available && !loading && data && <Banner tone="warn">{errorText}</Banner>}
 

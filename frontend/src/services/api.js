@@ -132,9 +132,42 @@ export async function fetchNearbyHospitals(lat, lon, forceRefresh = false) {
   return await requestJson(`/api/hospitals${qs ? `?${qs}` : ''}`, { timeoutMs: 70000 });
 }
 
-export async function fetchAccidentHospitals(accidentId, forceRefresh = false) {
-  const qs = forceRefresh ? '?refresh=1' : '';
-  return await requestJson(`/api/accidents/${accidentId}/hospitals${qs}`, { timeoutMs: 70000 });
+export async function fetchAccidentHospitals(accidentId, forceRefresh = false, facilityType = null) {
+  const params = new URLSearchParams();
+  if (forceRefresh) params.set('refresh', '1');
+  if (facilityType) params.set('type', facilityType);
+  const qs = params.toString();
+  return await requestJson(`/api/accidents/${accidentId}/hospitals${qs ? `?${qs}` : ''}`, { timeoutMs: 70000 });
+}
+
+export async function uploadIncidentPhoto(accidentId, file) {
+  const form = new FormData();
+  form.append('image', file);
+  return await requestJson(`/api/accidents/${accidentId}/images`, {
+    method: 'POST',
+    body: form,
+    timeoutMs: 35000
+  });
+}
+
+export async function analyzeIncidentSeverity(accidentId, note = '') {
+  return await requestJson(`/api/accidents/${accidentId}/analyze-severity`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(note ? { note } : {}),
+    timeoutMs: 35000
+  });
+}
+
+export async function overrideIncidentSeverity(accidentId, severityLevel, note = '', recommendedAction = null) {
+  const body = { severity_level: severityLevel, note: note || '' };
+  if (recommendedAction) body.recommended_action = recommendedAction;
+  return await requestJson(`/api/accidents/${accidentId}/severity-override`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    timeoutMs: 20000
+  });
 }
 
 export async function cancelAccidentAlert(accidentId, reason = '') {
@@ -269,9 +302,12 @@ export async function fetchSharedIncident(token) {
   return await requestJson(`/api/shared-incidents/${encodeURIComponent(token)}`);
 }
 
-export async function fetchSharedIncidentHospitals(token, refresh = false) {
-  const qs = refresh ? '?refresh=1' : '';
-  return await requestJson(`/api/shared-incidents/${encodeURIComponent(token)}/hospitals${qs}`, {
+export async function fetchSharedIncidentHospitals(token, refresh = false, facilityType = null) {
+  const params = new URLSearchParams();
+  if (refresh) params.set('refresh', '1');
+  if (facilityType) params.set('type', facilityType);
+  const qs = params.toString();
+  return await requestJson(`/api/shared-incidents/${encodeURIComponent(token)}/hospitals${qs ? `?${qs}` : ''}`, {
     timeoutMs: 65000
   });
 }

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { FlaskConical, Printer, HardDrive, Cpu, FileClock, WifiOff } from 'lucide-react';
 import { incidentState, incidentTitle, isDemo, timeAgo } from '../../utils/labels';
 import ActionPanel from './ActionPanel';
+import SeverityPanel from './SeverityPanel';
 import TelemetryPanel from './TelemetryPanel';
 import LocationPanel from './LocationPanel';
 import CommsPanel from './CommsPanel';
@@ -10,19 +11,22 @@ import HospitalsPanel from './HospitalsPanel';
 import ResponseTimeline from './ResponseTimeline';
 import AccessPanel from './AccessPanel';
 import { useHospitals, useIncidentDetail } from './useIncidentDetail';
-import { fullStamp, num, sourceInfo } from './model';
+import { fullStamp, num, severityBadgeMeta, sourceInfo } from './model';
 
 /**
- * The selected incident: heading, next step, then location, communication, hospitals,
- * evidence, telemetry and the response timeline. `acc` is the live list row (refreshed every
- * 2 s); the detail endpoint only adds the timeline.
+ * The selected incident: heading, next step, severity assessment, then location, communication,
+ * facilities, evidence, telemetry and the response timeline.
  */
 export default function IncidentWorkspace({ acc, ctx, note, onNote }) {
   const active = acc.status === 'ACTIVE';
   const { detail, failed, reload } = useIncidentDetail(acc.id, active);
-  const hospitals = useHospitals(acc.id);
+  const [facilityOverride, setFacilityOverride] = useState({ id: null, type: null });
+  const defaultFacility = acc.recommended_facility_type || 'hospital';
+  const facilityType = facilityOverride.id === acc.id && facilityOverride.type ? facilityOverride.type : defaultFacility;
+  const hospitals = useHospitals(acc.id, facilityType);
 
   const state = incidentState(acc);
+  const sevBadge = severityBadgeMeta(acc);
   const src = sourceInfo(acc);
   const demo = isDemo(acc);
   const g = num(acc.accel_g, 1);
@@ -37,6 +41,9 @@ export default function IncidentWorkspace({ acc, ctx, note, onNote }) {
           <div className="em-head-ids">
             <span className="em-id id">{acc.incident_id || `#${acc.id}`}</span>
             <span className={`pill ${state.tone}`}><span className="dot" aria-hidden="true" />{state.label}</span>
+            {sevBadge.key !== 'unassessed' && (
+              <span className={`pill ${sevBadge.tone}`}>{sevBadge.label}</span>
+            )}
             {demo
               ? <span className="pill demo"><FlaskConical size={12} aria-hidden="true" /> Demo incident</span>
               : <span className="pill"><SrcIcon size={12} aria-hidden="true" /> {src.short}</span>}
@@ -81,15 +88,35 @@ export default function IncidentWorkspace({ acc, ctx, note, onNote }) {
       </div>
 
       <div className="em-grid">
+        <div className="em-sev-wrap">
+          <SeverityPanel acc={acc} detail={detail} ctx={ctx} onUpdated={reload} />
+        </div>
         <div className="em-pair">
           <LocationPanel acc={acc} />
           <CommsPanel acc={acc} afterCheck={() => { ctx.handlers.refresh(true); return reload(); }} disabled={ctx.busy || !ctx.backendOnline} />
         </div>
         <div className="em-cols">
           <div className="em-col">
-            <div className="em-o1"><EvidencePanel acc={acc} images={images} onOpen={ctx.handlers.openImage} /></div>
+            <div className="em-o1">
+              <EvidencePanel
+                acc={acc}
+                images={images}
+                onOpen={ctx.handlers.openImage}
+                disabled={!ctx.backendOnline}
+                onUploaded={() => Promise.all([ctx.handlers.refresh(true), reload()])}
+              />
+            </div>
             <div className="em-o2"><TelemetryPanel acc={acc} /></div>
-            <div className="em-o4"><HospitalsPanel acc={acc} hospitals={hospitals.data} loading={hospitals.loading} onRefresh={hospitals.reload} /></div>
+            <div className="em-o4">
+              <HospitalsPanel
+                acc={acc}
+                hospitals={hospitals.data}
+                loading={hospitals.loading}
+                facilityType={facilityType}
+                onTypeChange={(type) => setFacilityOverride({ id: acc.id, type })}
+                onRefresh={() => hospitals.reload(facilityType)}
+              />
+            </div>
             {!ctx.isRemote && <div className="em-o5 no-print"><AccessPanel key={acc.id} acc={acc} disabled={!ctx.backendOnline} /></div>}
           </div>
           <div className="em-col">

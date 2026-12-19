@@ -37,6 +37,7 @@ from twilio.rest import Client
 
 import database
 from database import generate_incident_id, get_db_connection, init_db
+import severity_analyzer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -521,6 +522,9 @@ _SCOPE_B_OPERATOR_POST_PATTERNS = (
     re.compile(r"^/api/accidents/\d+/verify-sms$"),
     re.compile(r"^/api/accidents/\d+/cancel$"),
     re.compile(r"^/api/accidents/\d+/send-sos$"),
+    re.compile(r"^/api/accidents/\d+/images$"),
+    re.compile(r"^/api/accidents/\d+/analyze-severity$"),
+    re.compile(r"^/api/accidents/\d+/severity-override$"),
 )
 
 
@@ -786,7 +790,7 @@ def _log_event(conn, accident_id, event_type, description, status="info", source
 
 def _fetch_accident_images(cursor, accident_id):
     cursor.execute(
-        "SELECT id, filename, timestamp FROM images WHERE accident_id = ? ORDER BY id ASC",
+        "SELECT id, filename, timestamp, source FROM images WHERE accident_id = ? ORDER BY id ASC",
         (accident_id,),
     )
     return [
@@ -794,13 +798,57 @@ def _fetch_accident_images(cursor, accident_id):
             "id": r["id"],
             "filename": r["filename"],
             "timestamp": r["timestamp"],
+            "source": r["source"] if "source" in r.keys() and r["source"] else "ESP32_CAM",
             "url": f"/images/{r['filename']}",
         }
         for r in cursor.fetchall()
     ]
 
 
-def _serialize_accident(acc_row, images=None, timeline=None, call_request=None):
+def _serialize_severity_assessment(row):
+    findings = {}
+    image_ids = []
+    try:
+        if row["findings_json"]:
+            findings = json.loads(row["findings_json"])
+    except Exception:
+        findings = {}
+    try:
+        if row["image_ids_json"]:
+            image_ids = json.loads(row["image_ids_json"])
+    except Exception:
+        image_ids = []
+    return {
+        "id": row["id"],
+        "accident_id": row["accident_id"],
+        "incident_id": row["incident_id"],
+        "severity_level": row["severity_level"],
+        "recommended_action": row["recommended_action"],
+        "recommended_facility_type": row["recommended_facility_type"],
+        "confidence": row["confidence"],
+        "summary": row["summary"],
+        "findings": findings,
+        "sensor_floor_applied": bool(row["sensor_floor_applied"]),
+        "model_name": row["model_name"],
+        "provider": row["provider"],
+        "source": row["source"],
+        "trigger_reason": row["trigger_reason"],
+        "image_ids": image_ids,
+        "latency_ms": row["latency_ms"],
+        "error_message": row["error_message"],
+        "created_at": row["created_at"],
+    }
+
+
+def _fetch_severity_assessments(cursor, accident_id):
+    cursor.execute(
+        "SELECT * FROM severity_assessments WHERE accident_id = ? ORDER BY id DESC LIMIT 20",
+        (accident_id,),
+    )
+    return [_serialize_severity_assessment(r) for r in cursor.fetchall()]
+
+
+def _serialize_accident(acc_row, images=None, timeline=None, call_request=None, severity_assessments=None):
     acc = dict(acc_row)
     acc["is_simulated"] = bool(acc.get("is_simulated", 0))
     if _has_valid_coords(acc.get("latitude"), acc.get("longitude")):
@@ -813,6 +861,16 @@ def _serialize_accident(acc_row, images=None, timeline=None, call_request=None):
 
     if not acc.get("call_status"):
         acc["call_status"] = "SKIPPED_SIMULATION" if acc["is_simulated"] else "UNKNOWN"
+
+    sev_level = acc.get("severity_level") or "UNASSESSED"
+    acc["severity_level"] = sev_level
+    acc["severity_sensor_floor_applied"] = bool(acc.get("severity_sensor_floor_applied", 0))
+    acc["severity_is_fallback"] = sev_level == "FAILED_FALLBACK"
+    img_count = len(images) if images is not None else int(acc.get("images_count") or 0)
+    sev_img_count = int(acc.get("severity_images_count") or 0)
+    acc["severity_stale"] = bool(
+        sev_level in ("MEDIUM", "HIGH", "FAILED_FALLBACK") and img_count > sev_img_count
+    )
 
     remaining_seconds = 0
     if acc.get("sms_status") == "PENDING" and acc.get("status") == "ACTIVE":
@@ -828,6 +886,8 @@ def _serialize_accident(acc_row, images=None, timeline=None, call_request=None):
         acc["images"] = images
     if timeline is not None:
         acc["timeline"] = timeline
+    if severity_assessments is not None:
+        acc["severity_assessments"] = severity_assessments
     return acc
 
 
@@ -912,16 +972,37 @@ def _build_emergency_sms(acc, share_url=None):
         location_line = "Location: Unavailable (No GPS fix)"
 
     sim_prefix = "[SIM] " if acc.get("is_simulated") else ""
-    header_line = f"{sim_prefix}GuardianPi SOS: Possible accident detected."
+    sev_level = str(acc.get("severity_level") or "").upper()
+    rec_action = str(acc.get("recommended_action") or "").upper()
+    if sev_level == "HIGH":
+        header_line = f"{sim_prefix}GuardianPi SOS [HIGH]: Severe crash detected."
+        severity_line = "Severity: HIGH - ER/Ambulance"
+    elif sev_level == "MEDIUM":
+        header_line = f"{sim_prefix}GuardianPi Alert [MEDIUM]: Crash detected."
+        action_txt = "Police/Check" if rec_action == "POLICE_STATION" else "Trauma Clinic"
+        severity_line = f"Severity: MEDIUM - {action_txt}"
+    elif sev_level == "FAILED_FALLBACK":
+        header_line = f"{sim_prefix}GuardianPi SOS [HIGH*]: Possible crash detected."
+        severity_line = "Severity: HIGH (fail-safe)"
+    else:
+        header_line = f"{sim_prefix}GuardianPi SOS: Possible accident detected."
+        severity_line = None
+
     vehicle_line = f"Vehicle: {vehicle_id}"
     impact_line = f"Impact: {impact_str}"
     footer_line = "Please contact the rider immediately."
 
     safe_share_url = _sanitize_gsm7(share_url).strip() if share_url else ""
+    base_lines = [header_line]
+    if severity_line:
+        base_lines.append(severity_line)
+    base_lines.extend([vehicle_line, impact_line, location_line])
+
     if safe_share_url:
         share_line = f"Incident: {safe_share_url}"
         candidates = [
-            "\n".join([header_line, vehicle_line, impact_line, location_line, share_line, footer_line]),
+            "\n".join(base_lines + [share_line, footer_line]),
+            "\n".join(base_lines + [share_line, "Contact rider immediately."]),
             "\n".join([header_line, vehicle_line, impact_line, location_line, share_line, "Contact rider immediately."]),
             "\n".join([f"{sim_prefix}GuardianPi SOS: Accident alert.", vehicle_line, impact_line, location_line, share_line, "Contact rider immediately."]),
         ]
@@ -931,19 +1012,15 @@ def _build_emergency_sms(acc, share_url=None):
                 return body
         # Fallback without share URL if an unusually long custom domain would push over 3 segments
 
-    body = "\n".join([header_line, vehicle_line, impact_line, location_line, footer_line])
-    body = _sanitize_gsm7(body)
+    body = _sanitize_gsm7("\n".join(base_lines + [footer_line]))
 
     # Enforce <= 200-char baseline target without ever truncating Google Maps URL
     if len(body) > 200:
-        compact_footer = "Contact rider immediately."
-        body = "\n".join([header_line, vehicle_line, impact_line, location_line, compact_footer])
-        body = _sanitize_gsm7(body)
+        body = _sanitize_gsm7("\n".join(base_lines + ["Contact rider immediately."]))
 
     if len(body) > 200:
         short_header = f"{sim_prefix}GuardianPi SOS: Accident alert."
-        body = "\n".join([short_header, vehicle_line, impact_line, location_line, "Contact rider immediately."])
-        body = _sanitize_gsm7(body)
+        body = _sanitize_gsm7("\n".join([short_header, vehicle_line, impact_line, location_line, "Contact rider immediately."]))
 
     return body
 
@@ -1111,6 +1188,12 @@ def _serialize_shared_incident(acc, images, raw_token, tok_row):
         "call_recipient_masked": acc.get("call_recipient_masked"),
         "call_initiated_at": acc.get("call_initiated_at"),
         "call_status_note": call_note,
+        "severity_level": acc.get("severity_level") or "UNASSESSED",
+        "severity_summary": acc.get("severity_summary"),
+        "recommended_action": acc.get("recommended_action"),
+        "recommended_facility_type": acc.get("recommended_facility_type") or "hospital",
+        "severity_analyzed_at": acc.get("severity_analyzed_at"),
+        "severity_is_fallback": (acc.get("severity_level") or "") == "FAILED_FALLBACK",
         "images_count": len(images),
         "images": [
             {
@@ -1142,6 +1225,251 @@ def _cancel_active_timer(accident_id):
     timer = active_timers.pop(accident_id, None)
     if timer:
         timer.cancel()
+
+
+_severity_lock = threading.Lock()
+_severity_timers = {}
+_severity_running = set()
+
+
+def _persist_severity_result(accident_id, result, trigger_reason="AUTO_UPLOAD", is_override=False):
+    """Save a severity assessment row and update the parent accident record atomically."""
+    now_str = _now_str()
+    conn = get_db_connection(database.DB_FILE)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM accidents WHERE id = ?", (accident_id,))
+        acc_row = cursor.fetchone()
+        if not acc_row:
+            return None, False
+        acc = dict(acc_row)
+        incident_id = acc["incident_id"]
+        images_count = int(acc.get("images_count") or 0)
+        image_ids = result.get("image_ids") or []
+        analyzed_count = len(image_ids) if image_ids else images_count
+
+        sev_level = result["severity_level"]
+        rec_action = result["recommended_action"]
+        rec_fac = result["recommended_facility_type"]
+        conf = result.get("confidence")
+        summary = result.get("summary")
+        findings_json = json.dumps(result.get("findings") or {})
+        floor_applied = 1 if result.get("sensor_floor_applied") else 0
+        model_name = result.get("model_name")
+        provider = result.get("provider")
+        source = result.get("source") or ("OPERATOR_OVERRIDE" if is_override else "AI_VISION")
+        latency_ms = int(result.get("latency_ms") or 0)
+        err_msg = result.get("error_message")
+
+        cursor.execute(
+            """
+            INSERT INTO severity_assessments (
+                accident_id, incident_id, severity_level, recommended_action,
+                recommended_facility_type, confidence, summary, findings_json,
+                sensor_floor_applied, model_name, provider, source,
+                trigger_reason, image_ids_json, latency_ms, error_message, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                accident_id,
+                incident_id,
+                sev_level,
+                rec_action,
+                rec_fac,
+                conf,
+                summary,
+                findings_json,
+                floor_applied,
+                model_name,
+                provider,
+                source,
+                trigger_reason,
+                json.dumps(image_ids),
+                latency_ms,
+                err_msg,
+                now_str,
+            ),
+        )
+        cursor.execute(
+            """
+            UPDATE accidents
+            SET severity_level = ?,
+                severity_source = ?,
+                severity_confidence = ?,
+                severity_summary = ?,
+                recommended_action = ?,
+                recommended_facility_type = ?,
+                severity_model = ?,
+                severity_analyzed_at = ?,
+                severity_error = ?,
+                severity_images_count = ?,
+                severity_sensor_floor_applied = ?
+            WHERE id = ?
+            """,
+            (
+                sev_level,
+                source,
+                conf,
+                summary,
+                rec_action,
+                rec_fac,
+                model_name,
+                now_str,
+                err_msg,
+                analyzed_count if not is_override else int(acc.get("severity_images_count") or images_count),
+                floor_applied,
+                accident_id,
+            ),
+        )
+
+        if is_override:
+            _log_event(
+                conn,
+                accident_id,
+                "SEVERITY_OVERRIDDEN",
+                f"Operator overrode severity for {incident_id} to {sev_level} ({rec_action}). {summary or ''}".strip(),
+                status="warning" if sev_level == "MEDIUM" else "danger",
+                source="OPERATOR_MANUAL",
+                timestamp=now_str,
+            )
+        elif result.get("is_fallback"):
+            _log_event(
+                conn,
+                accident_id,
+                "SEVERITY_FAILED_FALLBACK",
+                f"Severity check failed for {incident_id} ({err_msg}). Failing safe to HIGH / EMERGENCY_HOSPITAL.",
+                status="warning",
+                source="SYSTEM",
+                timestamp=now_str,
+            )
+        else:
+            ev_status = "danger" if sev_level == "HIGH" else "warning"
+            _log_event(
+                conn,
+                accident_id,
+                "SEVERITY_CLASSIFIED",
+                f"Severity assessed as {sev_level} ({rec_action}) for {incident_id} using {len(image_ids)} photo(s) [{provider}/{model_name}]. {summary or ''}".strip(),
+                status=ev_status,
+                source="AI_SEVERITY",
+                timestamp=now_str,
+            )
+            if floor_applied and result.get("sensor_floor_reason"):
+                _log_event(
+                    conn,
+                    accident_id,
+                    "SEVERITY_SENSOR_FLOOR_APPLIED",
+                    f"Sensor safety floor applied for {incident_id}: {result['sensor_floor_reason']}",
+                    status="danger",
+                    source="SYSTEM",
+                    timestamp=now_str,
+                )
+
+        should_fast_track = (
+            not bool(acc.get("is_simulated"))
+            and acc.get("status") == "ACTIVE"
+            and acc.get("sms_status") == "PENDING"
+            and not result.get("is_fallback")
+            and sev_level == "HIGH"
+            and severity_analyzer.is_high_skips_cancel_window()
+        )
+        conn.commit()
+        cursor.execute("SELECT * FROM accidents WHERE id = ?", (accident_id,))
+        updated_acc = dict(cursor.fetchone())
+        return updated_acc, should_fast_track
+    finally:
+        conn.close()
+
+
+def run_severity_analysis_sync(accident_id, trigger_reason="AUTO_UPLOAD"):
+    """Run photo + sensor severity analysis synchronously and fast-track HIGH incidents."""
+    conn = get_db_connection(database.DB_FILE)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM accidents WHERE id = ?", (accident_id,))
+        acc_row = cursor.fetchone()
+        if not acc_row:
+            return None
+        acc = dict(acc_row)
+        images = _fetch_accident_images(cursor, accident_id)
+        now_str = _now_str()
+        cursor.execute(
+            "UPDATE accidents SET severity_level = 'PENDING', severity_error = NULL WHERE id = ?",
+            (accident_id,),
+        )
+        _log_event(
+            conn,
+            accident_id,
+            "SEVERITY_ANALYSIS_STARTED",
+            f"Running severity check on {len(images)} photo(s) for {acc['incident_id']} ({trigger_reason}).",
+            status="info",
+            source="AI_SEVERITY",
+            timestamp=now_str,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    result = severity_analyzer.analyze_incident_severity(
+        acc, images, SAVE_FOLDER, trigger_reason=trigger_reason
+    )
+    updated_acc, should_fast_track = _persist_severity_result(
+        accident_id, result, trigger_reason=trigger_reason, is_override=False
+    )
+    if should_fast_track:
+        _dispatch_sms_for_accident(accident_id, trigger_source="SEVERITY_HIGH_FAST_TRACK")
+    return updated_acc
+
+
+def _run_severity_worker(accident_id, trigger_reason="AUTO_UPLOAD"):
+    with _severity_lock:
+        _severity_timers.pop(accident_id, None)
+        if accident_id in _severity_running:
+            return
+        _severity_running.add(accident_id)
+    try:
+        run_severity_analysis_sync(accident_id, trigger_reason=trigger_reason)
+    except Exception as exc:
+        print(f"[Severity] Background worker error for #{accident_id}: {exc}")
+    finally:
+        with _severity_lock:
+            _severity_running.discard(accident_id)
+
+
+def _schedule_severity_analysis(accident_id, trigger_reason="AUTO_UPLOAD", delay_seconds=None):
+    if not severity_analyzer.is_severity_enabled():
+        return False
+    wait_sec = (
+        severity_analyzer.get_debounce_seconds()
+        if delay_seconds is None
+        else max(0.0, float(delay_seconds))
+    )
+    with _severity_lock:
+        old_timer = _severity_timers.pop(accident_id, None)
+        if old_timer:
+            old_timer.cancel()
+        if wait_sec <= 0:
+            t = threading.Thread(
+                target=_run_severity_worker,
+                args=(accident_id, trigger_reason),
+                daemon=True,
+            )
+            t.start()
+            return True
+        timer = threading.Timer(
+            wait_sec, _run_severity_worker, args=(accident_id, trigger_reason)
+        )
+        timer.daemon = True
+        _severity_timers[accident_id] = timer
+        timer.start()
+        return True
+
+
+def _cancel_severity_timer(accident_id):
+    with _severity_lock:
+        old_timer = _severity_timers.pop(accident_id, None)
+        if old_timer:
+            old_timer.cancel()
 
 
 def _auto_dispatch_sms_if_pending(accident_id):
@@ -1378,7 +1706,17 @@ def _dispatch_sms_for_accident(accident_id, trigger_source="AUTO_TIMEOUT"):
                 return False
             acc = dict(acc_row)
 
-            if trigger_source == "AUTO_TIMEOUT":
+            if trigger_source == "SEVERITY_HIGH_FAST_TRACK":
+                _log_event(
+                    conn,
+                    accident_id,
+                    "SEVERITY_HIGH_FAST_TRACK",
+                    f"HIGH severity detected for {acc['incident_id']}. Skipping remaining cancel window and dispatching emergency alert immediately.",
+                    status="danger",
+                    source="AI_SEVERITY",
+                    timestamp=now_str,
+                )
+            elif trigger_source == "AUTO_TIMEOUT":
                 _log_event(
                     conn,
                     accident_id,
@@ -1398,6 +1736,56 @@ def _dispatch_sms_for_accident(accident_id, trigger_source="AUTO_TIMEOUT"):
                     source="OPERATOR_MANUAL",
                     timestamp=now_str,
                 )
+
+            sev_level = str(acc.get("severity_level") or "UNASSESSED").upper()
+            if trigger_source == "SEVERITY_HIGH_FAST_TRACK":
+                policy_applied = "HIGH_FAST_TRACK_SOS"
+                skip_call_for_medium = False
+            elif trigger_source == "MANUAL_IMMEDIATE_SOS":
+                policy_applied = "MANUAL_SOS"
+                skip_call_for_medium = False
+            elif sev_level == "MEDIUM":
+                medium_auto_call = severity_analyzer.is_medium_auto_call_enabled()
+                policy_applied = "MEDIUM_FULL_SOS" if medium_auto_call else "MEDIUM_SMS_NO_CALL"
+                skip_call_for_medium = not medium_auto_call
+            elif sev_level == "FAILED_FALLBACK":
+                policy_applied = "FAIL_SAFE_FULL_SOS"
+                skip_call_for_medium = False
+            elif sev_level == "PENDING" and severity_analyzer.is_severity_enabled():
+                # Grace window expired before analysis completed -> fail safe as HIGH
+                policy_applied = "FAIL_SAFE_FULL_SOS"
+                skip_call_for_medium = False
+                acc["severity_level"] = "FAILED_FALLBACK"
+                conn.execute(
+                    """
+                    UPDATE accidents
+                    SET severity_level = 'FAILED_FALLBACK',
+                        severity_source = 'FAIL_SAFE_FALLBACK',
+                        recommended_action = 'EMERGENCY_HOSPITAL',
+                        recommended_facility_type = 'hospital',
+                        severity_error = COALESCE(severity_error, 'Severity analysis did not complete within grace window; failing safe to HIGH.')
+                    WHERE id = ?
+                    """,
+                    (accident_id,),
+                )
+                _log_event(
+                    conn,
+                    accident_id,
+                    "SEVERITY_FAILED_FALLBACK",
+                    f"Severity check still pending past grace window for {acc['incident_id']}. Failing safe to HIGH / FULL_SOS.",
+                    status="warning",
+                    source="SYSTEM",
+                    timestamp=now_str,
+                )
+            else:
+                policy_applied = "FULL_SOS"
+                skip_call_for_medium = False
+
+            conn.execute(
+                "UPDATE accidents SET severity_policy_applied = ? WHERE id = ?",
+                (policy_applied, accident_id),
+            )
+            acc["severity_policy_applied"] = policy_applied
 
             hardware_evidence_test = _is_hardware_evidence_test_enabled() and not bool(acc.get("is_simulated"))
             skip_sms_test_mode = (
@@ -1419,6 +1807,21 @@ def _dispatch_sms_for_accident(accident_id, trigger_source="AUTO_TIMEOUT"):
                     skip_call_msg,
                     status="info",
                     source="SYSTEM",
+                    timestamp=now_str,
+                )
+            elif skip_call_for_medium:
+                skip_msg = "Skipped for MEDIUM severity (SEVERITY_MEDIUM_AUTO_CALL is false). Operator can escalate anytime."
+                conn.execute(
+                    "UPDATE accidents SET call_status = 'SKIPPED_SEVERITY', call_error = ? WHERE id = ?",
+                    (skip_msg, accident_id),
+                )
+                _log_event(
+                    conn,
+                    accident_id,
+                    "CALL_SKIPPED_SEVERITY",
+                    skip_msg,
+                    status="info",
+                    source="AI_SEVERITY",
                     timestamp=now_str,
                 )
             else:
@@ -1678,7 +2081,7 @@ def _watchdog_loop():
                 cursor = conn.cursor()
                 cursor.execute(
                     """
-                    SELECT id FROM accidents
+                    SELECT id, cancel_deadline, severity_level FROM accidents
                     WHERE sms_status = 'PENDING'
                       AND status = 'ACTIVE'
                       AND cancel_deadline IS NOT NULL
@@ -1686,7 +2089,16 @@ def _watchdog_loop():
                     """,
                     (now_str,),
                 )
-                expired_ids = [r["id"] for r in cursor.fetchall()]
+                now_dt = _now()
+                grace_sec = severity_analyzer.get_wait_grace_seconds() if severity_analyzer.is_severity_enabled() else 0.0
+                expired_ids = []
+                for r in cursor.fetchall():
+                    sev_lvl = (r["severity_level"] or "UNASSESSED").upper()
+                    if grace_sec > 0 and sev_lvl == "PENDING":
+                        dl_dt = _parse_dt(r["cancel_deadline"])
+                        if dl_dt and (now_dt - dl_dt).total_seconds() < grace_sec:
+                            continue
+                    expired_ids.append(r["id"])
 
                 if tick % 5 == 0:
                     _expire_stale_call_requests(conn, now_str)
@@ -2498,7 +2910,39 @@ def _parse_emergency_dept(tags):
     }
 
 
-def _query_overpass_hospitals(lat, lon):
+_FACILITY_META = {
+    "hospital": {
+        "label": "Nearby emergency hospitals",
+        "noun_plural": "hospitals",
+        "maps_query": "hospital",
+        "overpass_filter": lambda radius, lat, lon: f'nwr["amenity"="hospital"](around:{radius},{lat},{lon});',
+    },
+    "clinic": {
+        "label": "Nearby trauma clinics",
+        "noun_plural": "clinics",
+        "maps_query": "trauma+clinic",
+        "overpass_filter": lambda radius, lat, lon: (
+            f'nwr["amenity"="clinic"](around:{radius},{lat},{lon});'
+            f'nwr["healthcare"~"clinic|centre|trauma"](around:{radius},{lat},{lon});'
+        ),
+    },
+    "police": {
+        "label": "Nearby police stations",
+        "noun_plural": "police stations",
+        "maps_query": "police+station",
+        "overpass_filter": lambda radius, lat, lon: f'nwr["amenity"="police"](around:{radius},{lat},{lon});',
+    },
+}
+
+
+def _normalize_facility_type(raw_type):
+    t = str(raw_type or "").strip().lower()
+    return t if t in _FACILITY_META else "hospital"
+
+
+def _query_overpass_hospitals(lat, lon, facility_type="hospital"):
+    ftype = _normalize_facility_type(facility_type)
+    fmeta = _FACILITY_META[ftype]
     endpoints = [OVERPASS_URL] + [u for u in OVERPASS_FALLBACK_URLS if u != OVERPASS_URL]
     headers = {
         "User-Agent": OVERPASS_USER_AGENT,
@@ -2515,9 +2959,11 @@ def _query_overpass_hospitals(lat, lon):
             http_status = None
             try:
                 for radius in (5000, 10000):
+                    raw_filter = fmeta["overpass_filter"](radius, lat, lon)
+                    wrapped_filter = f"({raw_filter})" if raw_filter.count("nwr[") > 1 else raw_filter
                     query = (
                         f'[out:json][timeout:{OVERPASS_QUERY_TIMEOUT_SECONDS}];'
-                        f'nwr["amenity"="hospital"](around:{radius},{lat},{lon});'
+                        f'{wrapped_filter}'
                         f'out center;'
                     )
                     resp = requests.post(
@@ -2591,10 +3037,11 @@ def _query_overpass_hospitals(lat, lon):
                             "duration_ms": duration_ms,
                             "candidates_count": len(elements),
                             "endpoint": endpoint,
+                            "facility_type": ftype,
                         }
                         print(
                             f"[Overpass] HTTP {http_status} from {endpoint} in {duration_ms}ms "
-                            f"(radius={radius}m, candidates={len(elements)}, nearest={len(hospitals[:5])})"
+                            f"(type={ftype}, radius={radius}m, candidates={len(elements)}, nearest={len(hospitals[:5])})"
                         )
                         return hospitals[:5], radius, endpoint, meta
 
@@ -2605,8 +3052,9 @@ def _query_overpass_hospitals(lat, lon):
                     "duration_ms": duration_ms,
                     "candidates_count": 0,
                     "endpoint": endpoint,
+                    "facility_type": ftype,
                 }
-                print(f"[Overpass] HTTP {http_status} from {endpoint} in {duration_ms}ms (0 hospitals within 10km)")
+                print(f"[Overpass] HTTP {http_status} from {endpoint} in {duration_ms}ms (0 {fmeta['noun_plural']} within 10km)")
                 return [], 10000, endpoint, meta
             except Exception as exc:
                 duration_ms = round((time.monotonic() - started) * 1000)
@@ -2887,6 +3335,9 @@ def upload():
 
     if newly_created_window is not None:
         _schedule_sms_timer(accident_id, newly_created_window)
+
+    # Trigger debounced async photo + sensor severity analysis
+    _schedule_severity_analysis(accident_id, trigger_reason="AUTO_UPLOAD")
 
     return "OK", 200
 
@@ -3462,6 +3913,8 @@ def get_shared_incident_hospitals(token):
     lat = _safe_coord(acc.get("latitude"))
     lon = _safe_coord(acc.get("longitude"))
     force_refresh = request.args.get("refresh", "").lower() in ("1", "true", "yes")
+    requested_type = request.args.get("type") or acc.get("recommended_facility_type") or "hospital"
+    facility_type = _normalize_facility_type(requested_type)
     location_meta = {
         "incident_id": acc.get("incident_id"),
         "location_name": acc.get("location_name"),
@@ -3471,19 +3924,22 @@ def get_shared_incident_hospitals(token):
         "location_fallback_reason": acc.get("location_fallback_reason"),
     }
     if lat is None or lon is None:
+        fmeta = _FACILITY_META[facility_type]
         return (
             jsonify(
                 {
                     "available": False,
+                    "facility_type": facility_type,
+                    "facility_label": fmeta["label"],
                     "hospitals": [],
                     "query_location": None,
                     "location_meta": location_meta,
                     "cached": False,
                     "stale_cache": False,
-                    "error": "Nearby hospital lookup skipped: incident GPS coordinates are unavailable.",
+                    "error": f"Nearby {fmeta['noun_plural']} lookup skipped: incident GPS coordinates are unavailable.",
                     "google_maps_search_url": None,
                     "attribution": "Data © OpenStreetMap contributors",
-                    "disclaimer": "Hospital bed availability, emergency department readiness, and ambulance availability are not verified.",
+                    "disclaimer": "Facility availability, emergency department readiness, and ambulance availability are not verified.",
                 }
             ),
             200,
@@ -3495,6 +3951,7 @@ def get_shared_incident_hospitals(token):
         accident_id=acc["id"],
         incident_id=acc.get("incident_id"),
         location_meta=location_meta,
+        facility_type=facility_type,
     )
 
 
@@ -4343,9 +4800,12 @@ def _handle_hospitals_query(
     accident_id=None,
     incident_id=None,
     location_meta=None,
+    facility_type="hospital",
 ):
-    coord_key = f"{lat:.5f},{lon:.5f}"
-    google_maps_search_url = f"https://www.google.com/maps/search/hospital/@{lat},{lon},14z"
+    ftype = _normalize_facility_type(facility_type)
+    fmeta = _FACILITY_META[ftype]
+    coord_key = f"{ftype}:{lat:.5f},{lon:.5f}" if ftype != "hospital" else f"{lat:.5f},{lon:.5f}"
+    google_maps_search_url = f"https://www.google.com/maps/search/{fmeta['maps_query']}/@{lat},{lon},14z"
     loc_label = f" for {incident_id}" if incident_id else ""
 
     stale_cached_payload = None
@@ -4356,6 +4816,8 @@ def _handle_hospitals_query(
         cached = cursor.fetchone()
         if cached:
             stale_cached_payload = json.loads(cached["payload_json"])
+            stale_cached_payload.setdefault("facility_type", ftype)
+            stale_cached_payload.setdefault("facility_label", fmeta["label"])
             stale_cached_payload.setdefault("google_maps_search_url", google_maps_search_url)
             if location_meta:
                 stale_cached_payload["location_meta"] = location_meta
@@ -4374,13 +4836,15 @@ def _handle_hospitals_query(
 
     disclaimer = (
         "Data © OpenStreetMap contributors (Overpass API). Approximate straight-line distances from "
-        "stored incident coordinates. Hospital bed availability, emergency department readiness, and "
+        "stored incident coordinates. Facility availability, emergency department readiness, and "
         "ambulance availability are not verified."
     )
     try:
-        hospitals, radius_m, source_endpoint, query_meta = _query_overpass_hospitals(lat, lon)
+        hospitals, radius_m, source_endpoint, query_meta = _query_overpass_hospitals(lat, lon, facility_type=ftype)
         payload = {
             "available": True,
+            "facility_type": ftype,
+            "facility_label": fmeta["label"],
             "cached": False,
             "stale_cache": False,
             "source_endpoint": source_endpoint,
@@ -4409,7 +4873,7 @@ def _handle_hospitals_query(
                     accident_id,
                     "HOSPITAL_LOOKUP_SUCCESS",
                     (
-                        f"Identified {len(hospitals)} nearby hospital(s) within {radius_m // 1000} km "
+                        f"Identified {len(hospitals)} nearby {fmeta['noun_plural']} within {radius_m // 1000} km "
                         f"via {source_endpoint} (HTTP {query_meta.get('http_status')}, {query_meta.get('duration_ms')}ms){loc_label}."
                     ),
                     status="info",
@@ -4421,7 +4885,7 @@ def _handle_hospitals_query(
                     accident_id,
                     "HOSPITAL_LOOKUP_EMPTY",
                     (
-                        f"No hospitals returned within 10 km via {source_endpoint} "
+                        f"No {fmeta['noun_plural']} returned within 10 km via {source_endpoint} "
                         f"(HTTP {query_meta.get('http_status')}, {query_meta.get('duration_ms')}ms){loc_label}."
                     ),
                     status="warning",
@@ -4432,14 +4896,14 @@ def _handle_hospitals_query(
             conn2.close()
         return jsonify(payload), 200
     except Exception as exc:
-        print(f"[Overpass] Hospital lookup failed across endpoints: {exc}")
+        print(f"[Overpass] {fmeta['noun_plural']} lookup failed across endpoints: {exc}")
         conn3 = get_db_connection(database.DB_FILE)
         try:
             _log_hospital_event(
                 conn3,
                 accident_id,
                 "HOSPITAL_LOOKUP_FAILED",
-                f"Nearby hospital lookup failed across Overpass endpoints{loc_label}: {exc}",
+                f"Nearby {fmeta['noun_plural']} lookup failed across Overpass endpoints{loc_label}: {exc}",
                 status="error",
                 force_log=force_refresh,
             )
@@ -4459,6 +4923,8 @@ def _handle_hospitals_query(
         return jsonify(
             {
                 "available": False,
+                "facility_type": ftype,
+                "facility_label": fmeta["label"],
                 "cached": False,
                 "stale_cache": False,
                 "attribution": "Data © OpenStreetMap contributors (Overpass API)",
@@ -4466,7 +4932,7 @@ def _handle_hospitals_query(
                 "location_meta": location_meta,
                 "hospitals": [],
                 "google_maps_search_url": google_maps_search_url,
-                "error": "Nearby hospital lookup temporarily unavailable across OpenStreetMap Overpass endpoints.",
+                "error": f"Nearby {fmeta['noun_plural']} lookup temporarily unavailable across OpenStreetMap Overpass endpoints.",
                 "disclaimer": disclaimer,
             }
         ), 200
@@ -4477,7 +4943,8 @@ def get_nearby_hospitals():
     lat = _safe_coord(request.args.get("lat")) or float(LATITUDE)
     lon = _safe_coord(request.args.get("lon")) or float(LONGITUDE)
     force_refresh = request.args.get("refresh", "").lower() in ("1", "true", "yes")
-    return _handle_hospitals_query(lat, lon, force_refresh=force_refresh)
+    facility_type = _normalize_facility_type(request.args.get("type"))
+    return _handle_hospitals_query(lat, lon, force_refresh=force_refresh, facility_type=facility_type)
 
 
 @app.route("/api/accidents/<int:accident_id>/hospitals", methods=["GET"])
@@ -4488,7 +4955,8 @@ def get_accident_hospitals(accident_id):
         cursor.execute(
             """
             SELECT id, incident_id, latitude, longitude, location_name,
-                   location_source, location_accuracy_m, location_timestamp, location_fallback_reason
+                   location_source, location_accuracy_m, location_timestamp, location_fallback_reason,
+                   recommended_facility_type
             FROM accidents WHERE id = ?
             """,
             (accident_id,),
@@ -4503,6 +4971,8 @@ def get_accident_hospitals(accident_id):
     lat = _safe_coord(row["latitude"])
     lon = _safe_coord(row["longitude"])
     force_refresh = request.args.get("refresh", "").lower() in ("1", "true", "yes")
+    requested_type = request.args.get("type") or row["recommended_facility_type"] or "hospital"
+    facility_type = _normalize_facility_type(requested_type)
     location_meta = {
         "incident_id": row["incident_id"],
         "location_name": row["location_name"],
@@ -4512,19 +4982,22 @@ def get_accident_hospitals(accident_id):
         "location_fallback_reason": row["location_fallback_reason"],
     }
     if lat is None or lon is None:
+        fmeta = _FACILITY_META[facility_type]
         return (
             jsonify(
                 {
                     "available": False,
+                    "facility_type": facility_type,
+                    "facility_label": fmeta["label"],
                     "hospitals": [],
                     "query_location": None,
                     "location_meta": location_meta,
                     "cached": False,
                     "stale_cache": False,
-                    "error": "Nearby hospital lookup skipped: incident GPS coordinates are unavailable.",
+                    "error": f"Nearby {fmeta['noun_plural']} lookup skipped: incident GPS coordinates are unavailable.",
                     "google_maps_search_url": None,
                     "attribution": "Data © OpenStreetMap contributors",
-                    "disclaimer": "Hospital bed availability, emergency department readiness, and ambulance availability are not verified.",
+                    "disclaimer": "Facility availability, emergency department readiness, and ambulance availability are not verified.",
                 }
             ),
             200,
@@ -4536,6 +5009,7 @@ def get_accident_hospitals(accident_id):
         accident_id=row["id"],
         incident_id=row["incident_id"],
         location_meta=location_meta,
+        facility_type=facility_type,
     )
 
 
@@ -4605,6 +5079,10 @@ def get_stats():
             "access_scope": "remote" if is_remote else "local",
             "sms_test_suppressed": False if is_remote else (bool(app.config.get("SKIP_SMS_FOR_CALL_TEST")) or _is_hardware_evidence_test_enabled()),
             "hardware_evidence_test_mode": False if is_remote else _is_hardware_evidence_test_enabled(),
+            "severity_enabled": severity_analyzer.is_severity_enabled(),
+            "severity_provider": None if is_remote else severity_analyzer.get_severity_provider(),
+            "severity_high_skips_cancel_window": severity_analyzer.is_high_skips_cancel_window(),
+            "severity_medium_auto_call": severity_analyzer.is_medium_auto_call_enabled(),
             "device_status": device_status,
             "mobile_location": mobile_location,
             "buzzer_active": False,
@@ -4666,15 +5144,221 @@ def get_accident_detail(accident_id):
         timeline = [_serialize_log(log) for log in cursor.fetchall()]
         cursor.execute("SELECT * FROM call_requests WHERE accident_id = ?", (accident_id,))
         cr_row = cursor.fetchone()
+        assessments = _fetch_severity_assessments(cursor, accident_id)
         accident = _serialize_accident(
             acc_row,
             images=images,
             timeline=timeline,
             call_request=dict(cr_row) if cr_row else None,
+            severity_assessments=assessments,
         )
     finally:
         conn.close()
     return jsonify({"accident": accident})
+
+
+# ==========================================
+# API: LATER PHOTO UPLOAD & SEVERITY TRIAGE
+# ==========================================
+_ALLOWED_LATER_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+_MAX_LATER_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+@app.route("/api/accidents/<int:accident_id>/images", methods=["POST"])
+def upload_later_accident_image(accident_id):
+    """Attach follow-up photo(s) to an existing incident and re-run severity analysis."""
+    file_obj = request.files.get("image") or request.files.get("file")
+    if not file_obj or not file_obj.filename:
+        return jsonify({"success": False, "error": "Please attach an image file (field 'image' or 'file')."}), 400
+
+    ext = os.path.splitext(file_obj.filename)[1].lower()
+    if ext not in _ALLOWED_LATER_IMAGE_EXTS:
+        return jsonify({"success": False, "error": "Unsupported file type. Use JPG, PNG, or WEBP."}), 400
+
+    raw_bytes = file_obj.read(_MAX_LATER_IMAGE_BYTES + 1)
+    if not raw_bytes:
+        return jsonify({"success": False, "error": "Uploaded image is empty."}), 400
+    if len(raw_bytes) > _MAX_LATER_IMAGE_BYTES:
+        return jsonify({"success": False, "error": "Image exceeds maximum size of 5 MB."}), 413
+
+    conn = get_db_connection(database.DB_FILE)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, incident_id FROM accidents WHERE id = ?", (accident_id,))
+        acc_row = cursor.fetchone()
+        if not acc_row:
+            return jsonify({"success": False, "error": f"Accident #{accident_id} not found"}), 404
+        incident_id = acc_row["incident_id"]
+
+        if not os.path.exists(SAVE_FOLDER):
+            os.makedirs(SAVE_FOLDER, exist_ok=True)
+        filename = f"{_now().strftime('%Y%m%d_%H%M%S_%f')}_later{ext}"
+        filepath = os.path.join(SAVE_FOLDER, filename)
+        with open(filepath, "wb") as f:
+            f.write(raw_bytes)
+
+        now_str = _now_str()
+        cursor.execute(
+            "INSERT INTO images (accident_id, filename, timestamp, source) VALUES (?, ?, ?, 'LATER_UPLOAD')",
+            (accident_id, filename, now_str),
+        )
+        image_id = cursor.lastrowid
+        cursor.execute("SELECT COUNT(*) as count FROM images WHERE accident_id = ?", (accident_id,))
+        img_count = cursor.fetchone()["count"]
+        cursor.execute("UPDATE accidents SET images_count = ? WHERE id = ?", (img_count, accident_id))
+        _log_event(
+            conn,
+            accident_id,
+            "IMAGE_UPLOADED",
+            f"Follow-up photo uploaded by operator ({filename}) for {incident_id}.",
+            status="info",
+            source="OPERATOR_MANUAL",
+            timestamp=now_str,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    _cancel_severity_timer(accident_id)
+    reanalyzed = False
+    if severity_analyzer.is_severity_enabled():
+        run_sync = request.args.get("sync", "").lower() in ("1", "true", "yes")
+        if run_sync:
+            run_severity_analysis_sync(accident_id, trigger_reason="LATER_PHOTO_UPLOAD")
+            reanalyzed = True
+        else:
+            _schedule_severity_analysis(accident_id, trigger_reason="LATER_PHOTO_UPLOAD", delay_seconds=0)
+            reanalyzed = True
+
+    conn2 = get_db_connection(database.DB_FILE)
+    try:
+        cur2 = conn2.cursor()
+        cur2.execute("SELECT * FROM accidents WHERE id = ?", (accident_id,))
+        row2 = cur2.fetchone()
+        images2 = _fetch_accident_images(cur2, accident_id)
+        assessments2 = _fetch_severity_assessments(cur2, accident_id)
+        acc_payload = _serialize_accident(row2, images=images2, severity_assessments=assessments2)
+    finally:
+        conn2.close()
+
+    return (
+        jsonify(
+            {
+                "success": True,
+                "image_id": image_id,
+                "filename": filename,
+                "reanalysis_triggered": reanalyzed,
+                "accident": acc_payload,
+            }
+        ),
+        201,
+    )
+
+
+@app.route("/api/accidents/<int:accident_id>/analyze-severity", methods=["POST"])
+def trigger_manual_severity_analysis(accident_id):
+    """Manually run or re-run severity analysis on all photos attached to an incident."""
+    conn = get_db_connection(database.DB_FILE)
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT id, incident_id FROM accidents WHERE id = ?", (accident_id,))
+        if not cur.fetchone():
+            return jsonify({"success": False, "error": f"Accident #{accident_id} not found"}), 404
+    finally:
+        conn.close()
+
+    data = request.get_json(silent=True) or {}
+    note = str(data.get("note") or "").strip()
+    reason = f"MANUAL_REANALYSIS: {note[:80]}" if note else "MANUAL_REANALYSIS"
+    _cancel_severity_timer(accident_id)
+    run_severity_analysis_sync(accident_id, trigger_reason=reason)
+
+    conn2 = get_db_connection(database.DB_FILE)
+    try:
+        cur2 = conn2.cursor()
+        cur2.execute("SELECT * FROM accidents WHERE id = ?", (accident_id,))
+        row2 = cur2.fetchone()
+        images2 = _fetch_accident_images(cur2, accident_id)
+        assessments2 = _fetch_severity_assessments(cur2, accident_id)
+        acc_payload = _serialize_accident(row2, images=images2, severity_assessments=assessments2)
+    finally:
+        conn2.close()
+
+    return jsonify({"success": True, "accident": acc_payload}), 200
+
+
+@app.route("/api/accidents/<int:accident_id>/severity-override", methods=["POST"])
+def override_accident_severity(accident_id):
+    """Operator manually overrides severity (MEDIUM or HIGH only; LOW is disallowed)."""
+    data = request.get_json(silent=True) or {}
+    new_sev = str(data.get("severity_level") or "").strip().upper()
+    if new_sev not in severity_analyzer.VALID_SEVERITIES:
+        return (
+            jsonify(
+                {
+                    "success": False,
+                    "error": "severity_level must be 'MEDIUM' or 'HIGH' (LOW is disabled for safety).",
+                }
+            ),
+            400,
+        )
+    req_action = str(data.get("recommended_action") or "").strip().upper() or None
+    action, facility_type = severity_analyzer.map_action_and_facility(new_sev, req_action)
+    note = str(data.get("note") or "").strip()[:200]
+    summary = note or (
+        "Operator manually set severity to HIGH; emergency hospital recommended."
+        if new_sev == "HIGH"
+        else f"Operator manually set severity to MEDIUM ({action.replace('_', ' ').lower()} recommended)."
+    )
+
+    _cancel_severity_timer(accident_id)
+    result = {
+        "severity_level": new_sev,
+        "effective_severity": new_sev,
+        "recommended_action": action,
+        "recommended_facility_type": facility_type,
+        "confidence": None,
+        "summary": summary,
+        "findings": {"visual_clues": [], "uncertainties": [], "override_note": note or None},
+        "sensor_floor_applied": False,
+        "is_fallback": False,
+        "provider": "operator",
+        "model_name": "manual-override",
+        "source": "OPERATOR_OVERRIDE",
+        "image_ids": [],
+        "latency_ms": 0,
+        "error_message": None,
+    }
+    updated_acc, should_fast_track = _persist_severity_result(
+        accident_id, result, trigger_reason="OPERATOR_OVERRIDE", is_override=True
+    )
+    if not updated_acc:
+        return jsonify({"success": False, "error": f"Accident #{accident_id} not found"}), 404
+
+    if should_fast_track:
+        _dispatch_sms_for_accident(accident_id, trigger_source="SEVERITY_HIGH_FAST_TRACK")
+
+    conn2 = get_db_connection(database.DB_FILE)
+    try:
+        cur2 = conn2.cursor()
+        cur2.execute("SELECT * FROM accidents WHERE id = ?", (accident_id,))
+        row2 = cur2.fetchone()
+        images2 = _fetch_accident_images(cur2, accident_id)
+        assessments2 = _fetch_severity_assessments(cur2, accident_id)
+        acc_payload = _serialize_accident(row2, images=images2, severity_assessments=assessments2)
+    finally:
+        conn2.close()
+
+    return (
+        jsonify(
+            {
+                "success": True,
+                "fast_tracked": bool(should_fast_track),
+                "accident": acc_payload,
+            }
+        ),
+        200,
+    )
 
 
 # ==========================================
