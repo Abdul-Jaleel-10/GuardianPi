@@ -117,13 +117,3 @@ a.chip:hover, button.chip:hover { background: var(--surface-2); text-decoration:
 }
 
 .sidebar .wordmark-name b { color: var(--sb-accent, var(--brass)); }
-
-/* Appearance picker in the account menu */
-.theme-picker { padding: 8px 12px 10px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
-.theme-picker h4 { font-size: var(--fs-xs); color: var(--text-3); font-weight: 650; margin-bottom: 8px; }
-.theme-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.theme-opt { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--line); border-radius: var(--r-md); font-size: var(--fs-xs); font-weight: 650; color: var(--text); background: var(--surface); text-align: left; }
-.theme-opt:hover { background: var(--surface-3); }
-.theme-opt[aria-checked='true'] { border-color: var(--interactive); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2); }
-.theme-sw { width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0; border: 1px solid rgba(0, 0, 0, 0.18); position: relative; overflow: hidden; }
-.theme-sw i { position: absolute; inset: 0 0 0 55%; }
