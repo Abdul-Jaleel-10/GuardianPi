@@ -66,7 +66,7 @@ cd android-companion
 npm run build
 npx cap sync android
 cd android
-$env:JAVA_HOME = "C:\Users\Abdul Jaleel\.jdks\jbr-21.0.13.1"
+$env:JAVA_HOME = "<path to JDK 21, for example Android Studio's jbr folder>"
 .\gradlew.bat assembleDebug testDebugUnitTest
 ```
 APK path after a successful build: `android-companion/android/app/build/outputs/apk/debug/app-debug.apk`. An updated APK is required to see the new Android UI. Install it as before (USB debugging or sharing the file to the phone).

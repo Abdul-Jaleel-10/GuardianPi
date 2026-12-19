@@ -1,6 +1,8 @@
-# GuardianPi 2.0 — UX redesign brief (analysis only, nothing built)
+# GuardianPi 2.0 — UX redesign brief (historical)
 
-Status: the dashboard, shared incident page, phone web page and Android companion UI have been redesigned (see section 8b for the visual direction). Nothing is committed. The remote gateway and the APK still need rebuilding to show the new UI. This file records *who uses what, the one job per screen, and what got cut*.
+> **Historical document.** This is the first analysis and persona debate. The product was later rebuilt with a sidebar and seven workspace pages; see `redesign-report.md` and `ui-architecture.md` for the current design.
+
+Status when written: the dashboard, shared incident page, phone web page and Android companion UI have been redesigned (see section 8b for the visual direction). Nothing is committed. The remote gateway and the APK still need rebuilding to show the new UI. This file records *who uses what, the one job per screen, and what got cut*.
 
 ## 1. How the product works (plain version)
 
