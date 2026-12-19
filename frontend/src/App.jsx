@@ -1,85 +1,92 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import TopBar from './components/TopBar';
-import { NAV } from './components/nav';
+import Sidebar from './components/Sidebar';
+import AppHeader from './components/AppHeader';
 import EmergencyAlertModal from './components/EmergencyAlertModal';
 import SimulationModal from './components/SimulationModal';
 import ImageLightbox from './components/ImageLightbox';
-import AboutDialog from './components/AboutDialog';
-import { Banner } from './components/ui';
+import PrintHost from './components/evidence/PrintHost';
 import { ToastProvider } from './components/Toasts';
 import { useToast } from './components/useToast';
+import { NAV, pageFromLocation } from './components/nav';
 import { evaluateLiveDeviceSnapshot } from './utils/formatters';
 import { isDemo } from './utils/labels';
-import LivePage from './pages/LivePage';
-import IncidentsPage from './pages/IncidentsPage';
-import SetupPage from './pages/SetupPage';
+import OverviewPage from './pages/OverviewPage';
+import EmergencyPage from './pages/EmergencyPage';
+import BlackBoxPage from './pages/BlackBoxPage';
+import HistoryPage from './pages/HistoryPage';
+import DevicesPage from './pages/DevicesPage';
 import ActivityPage from './pages/ActivityPage';
+import AboutPage from './pages/AboutPage';
 import LocationCompanionPage from './pages/LocationCompanionPage';
 import SharedIncidentPage from './pages/SharedIncidentPage';
 import LoginPage from './pages/LoginPage';
 import UnauthorizedPage from './pages/UnauthorizedPage';
 import {
-  fetchStats,
-  fetchAccidents,
-  fetchLogs,
-  fetchAuthSession,
-  logoutOperator,
-  setUnauthorizedHandler,
-  cancelAccidentAlert,
-  sendSosImmediately,
-  acknowledgeAccident,
-  assistanceArranged,
-  resolveAccident,
-  rotateLocationToken
+  fetchStats, fetchAccidents, fetchLogs, fetchAuthSession, logoutOperator, setUnauthorizedHandler,
+  cancelAccidentAlert, sendSosImmediately, acknowledgeAccident, assistanceArranged, resolveAccident, rotateLocationToken
 } from './services/api';
+import { Info } from 'lucide-react';
 
-const TITLES = { live: 'Live', incidents: 'Incidents', setup: 'Setup', activity: 'Activity' };
+const PAGES = {
+  overview: OverviewPage,
+  emergency: EmergencyPage,
+  blackbox: BlackBoxPage,
+  history: HistoryPage,
+  devices: DevicesPage,
+  activity: ActivityPage,
+  about: AboutPage
+};
 
-// The remote gateway only serves a fixed list of page paths, so Activity lives on
-// /dashboard?view=activity instead of its own path.
-function pageFromPath(pathname, search = '') {
-  if (pathname === '/history' || pathname === '/blackbox') return 'incidents';
-  if (pathname === '/monitoring') return 'setup';
-  if (pathname === '/logs') return 'activity';
-  if (new URLSearchParams(search).get('view') === 'activity') return 'activity';
-  return 'live';
+/** Plain description of what the active test flags actually switch off. */
+function describeTestMode(stats) {
+  if (!stats) return null;
+  if (stats.hardware_evidence_test_mode) {
+    return {
+      title: 'Hardware evidence test mode',
+      text: 'Text messages and automatic emergency calls are switched off. Photos, GPS, sensor readings and the 15-second window still run.'
+    };
+  }
+  if (stats.sms_test_suppressed) {
+    return {
+      title: 'Call test mode',
+      text: "Text messages are switched off. Automatic emergency calls from the rider's phone are still active."
+    };
+  }
+  return null;
 }
 
-function computeHealth(live, stats, backendOnline) {
-  const mob = stats?.mobile_location || {};
-  if (!stats && backendOnline) {
-    return { tone: '', text: 'Checking…', detail: 'Checking the connection.' };
-  }
+function syncLabel(stats, backendOnline, nowMs) {
+  const at = stats?._receivedAtMs;
+  if (!at) return '';
+  const sec = Math.max(0, Math.round((nowMs - at) / 1000));
   if (!backendOnline) {
-    return { tone: 'bad', text: 'Server unreachable', detail: 'Cannot reach the GuardianPi server. Status below may be out of date.' };
+    const clock = new Date(at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
+    return `cached ${clock}`;
   }
-  if (!live.esp32Online) {
-    return { tone: 'warn', text: 'Bike unit offline', detail: 'The bike unit has not been heard from recently. Open Setup for details.' };
-  }
-  if (!(mob.sharing_active && live.mobIsFresh)) {
-    return { tone: 'warn', text: 'Phone location off', detail: "The rider's phone is not sharing its location. A crash would use the last known position." };
-  }
-  return { tone: '', text: 'All systems working', detail: 'The bike unit, the rider\'s phone and the server are all connected.' };
+  return sec < 5 ? 'synced now' : `synced ${sec}s ago`;
 }
 
 export default function App() {
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
-  const sharedIncidentMatch = pathname.match(/^\/i\/([^/]+)\/?$/);
+  const shared = pathname.match(/^\/i\/([^/]+)\/?$/);
 
-  if (sharedIncidentMatch) return <SharedIncidentPage token={sharedIncidentMatch[1]} />;
+  if (shared) return <SharedIncidentPage token={shared[1]} />;
   if (pathname === '/location-companion') return <LocationCompanionPage />;
 
   return (
     <ToastProvider>
-      <CommandCentreApp initialPath={pathname} initialSearch={typeof window !== 'undefined' ? window.location.search : ''} />
+      <CommandCentre initialPath={pathname} initialSearch={typeof window !== 'undefined' ? window.location.search : ''} />
     </ToastProvider>
   );
 }
 
-function CommandCentreApp({ initialPath = '/', initialSearch = '' }) {
+function CommandCentre({ initialPath = '/', initialSearch = '' }) {
   const toast = useToast();
-  const [page, setPage] = useState(() => pageFromPath(initialPath, initialSearch));
-  const [aboutOpen, setAboutOpen] = useState(initialPath === '/about');
+  const [page, setPage] = useState(() => pageFromLocation(initialPath, initialSearch));
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('gp.sidebar') === 'collapsed'; } catch { return false; }
+  });
+  const [drawer, setDrawer] = useState(false);
 
   const [authChecked, setAuthChecked] = useState(false);
   const [authSession, setAuthSession] = useState(null);
@@ -87,8 +94,8 @@ function CommandCentreApp({ initialPath = '/', initialSearch = '' }) {
   const [showUnauthorized, setShowUnauthorized] = useState(initialPath === '/unauthorized');
   const [loginRequested, setLoginRequested] = useState(initialPath === '/login');
 
-  const [liveSelectedId, setLiveSelectedId] = useState(null);
-  const [incidentSelectedId, setIncidentSelectedId] = useState(null);
+  const [emergencyId, setEmergencyId] = useState(null);
+  const [blackBoxId, setBlackBoxId] = useState(null);
 
   const [stats, setStats] = useState(null);
   const [accidents, setAccidents] = useState([]);
@@ -101,6 +108,7 @@ function CommandCentreApp({ initialPath = '/', initialSearch = '' }) {
   const [lightbox, setLightbox] = useState(null);
   const [lightboxList, setLightboxList] = useState([]);
   const [demoOpen, setDemoOpen] = useState(false);
+  const [printId, setPrintId] = useState(null);
 
   const inFlight = useRef(false);
   const logsPausedRef = useRef(logsPaused);
@@ -113,21 +121,27 @@ function CommandCentreApp({ initialPath = '/', initialSearch = '' }) {
   const navigate = useCallback((id) => {
     const item = NAV.find((n) => n.id === id) || NAV[0];
     setPage(item.id);
-    if (typeof window !== 'undefined' && `${window.location.pathname}${window.location.search}` !== item.path) {
+    setDrawer(false);
+    if (`${window.location.pathname}${window.location.search}` !== item.path) {
       window.history.pushState({}, '', item.path);
     }
     window.scrollTo?.({ top: 0 });
   }, []);
 
   useEffect(() => {
-    const onPop = () => setPage(pageFromPath(window.location.pathname, window.location.search));
+    const onPop = () => setPage(pageFromLocation(window.location.pathname, window.location.search));
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
   useEffect(() => {
-    document.title = `${TITLES[page] || 'GuardianPi'} · GuardianPi`;
+    const item = NAV.find((n) => n.id === page);
+    document.title = `${item?.label || 'GuardianPi'} · GuardianPi`;
   }, [page]);
+
+  useEffect(() => {
+    try { localStorage.setItem('gp.sidebar', collapsed ? 'collapsed' : 'open'); } catch { /* storage may be unavailable */ }
+  }, [collapsed]);
 
   useEffect(() => {
     let active = true;
@@ -163,7 +177,7 @@ function CommandCentreApp({ initialPath = '/', initialSearch = '' }) {
     try {
       const wantLogs = forceLogs || !logsPausedRef.current;
       const reqs = [fetchStats(), fetchAccidents()];
-      if (wantLogs) reqs.push(fetchLogs({ limit: 150 }));
+      if (wantLogs) reqs.push(fetchLogs({ limit: 200 }));
       const [s, a, l] = await Promise.all(reqs);
       setStats(s);
       setAccidents(a);
@@ -201,24 +215,26 @@ function CommandCentreApp({ initialPath = '/', initialSearch = '' }) {
     }
   };
 
-  const onCancelAlert = (id) => run(() => cancelAccidentAlert(id), 'Could not cancel the alert.');
-  const onSendSos = (id) => run(() => sendSosImmediately(id), 'Could not send help.');
-  const onAcknowledge = (id, notes = '') => run(() => acknowledgeAccident(id, notes), 'Could not mark this as seen.');
-  const onAssist = (id, notes = '') => run(() => assistanceArranged(id, notes), 'Could not record that help is arranged.');
-  const onResolve = (id, notes = '') => run(() => resolveAccident(id, notes), 'Could not mark this as resolved.');
-  const onRotateToken = () => run(async () => {
-    await rotateLocationToken();
-    toast.push('New pairing code created. Pair the phone again.');
-  }, 'Could not create a new pairing code.');
-
-  const openIncident = (id) => {
-    setIncidentSelectedId(id);
-    navigate('incidents');
+  const handlers = {
+    cancelAlert: (id) => run(() => cancelAccidentAlert(id), 'Could not cancel the alert.'),
+    sendSos: (id) => run(() => sendSosImmediately(id), 'Could not send the emergency alert.'),
+    acknowledge: (id, notes = '') => run(() => acknowledgeAccident(id, notes), 'Could not acknowledge the incident.'),
+    assist: (id, notes = '') => run(() => assistanceArranged(id, notes), 'Could not record that assistance is arranged.'),
+    resolve: (id, notes = '') => run(() => resolveAccident(id, notes), 'Could not resolve the incident.'),
+    rotateToken: () => run(async () => {
+      await rotateLocationToken();
+      toast.push('A new pairing code was created. Pair the phone again.');
+    }, 'Could not create a new pairing code.'),
+    refresh,
+    openImage: (image, list = []) => { setLightbox(image); setLightboxList(list.length ? list : [image]); },
+    printReport: (id) => setPrintId(id),
+    toast: (text, tone = '') => toast.push(text, tone)
   };
 
-  const openImage = (image, list = []) => {
-    setLightbox(image);
-    setLightboxList(list.length ? list : [image]);
+  const openIncident = (id, target = 'blackbox') => {
+    if (target === 'emergency') setEmergencyId(id);
+    else setBlackBoxId(id);
+    navigate(target);
   };
 
   const onLogout = async () => {
@@ -247,19 +263,13 @@ function CommandCentreApp({ initialPath = '/', initialSearch = '' }) {
     }
   };
 
-  if (!authChecked) {
-    return <div className="center-page muted" role="status">Loading GuardianPi…</div>;
-  }
+  if (!authChecked) return <div className="center-page muted" role="status">Loading GuardianPi…</div>;
 
   if (showUnauthorized && !authSession?.authenticated) {
     return (
       <UnauthorizedPage
         message={authNotice.text}
-        onGoToLogin={() => {
-          setShowUnauthorized(false);
-          setLoginRequested(true);
-          window.history.replaceState({}, '', '/login');
-        }}
+        onGoToLogin={() => { setShowUnauthorized(false); setLoginRequested(true); window.history.replaceState({}, '', '/login'); }}
       />
     );
   }
@@ -278,109 +288,124 @@ function CommandCentreApp({ initialPath = '/', initialSearch = '' }) {
   }
 
   const live = evaluateLiveDeviceSnapshot(stats, backendOnline, nowMs);
-  const health = computeHealth(live, stats, backendOnline);
+  const mob = stats?.mobile_location || {};
+  const loaded = Boolean(stats);
   const activeCount = accidents.filter((a) => a.status === 'ACTIVE' && !isDemo(a)).length;
   const demoActive = accidents.some((a) => a.status === 'ACTIVE' && isDemo(a));
-  const pendingAlert = stats?.pending_alert || null;
+  const testMode = describeTestMode(stats);
 
-  const caseHandlers = { busy, onAcknowledge, onAssist, onResolve, onCancelAlert, onSendSos, onImageClick: openImage };
+  const hardware = !loaded
+    ? { value: 'Checking', tone: 'off', dot: 'off', health: 'off' }
+    : !live.backendConnected ? { value: 'Unverified', tone: 'warn', dot: 'warn', health: 'warn' }
+      : live.esp32Online ? { value: 'Online', tone: 'ok', dot: 'ok', health: 'ok' }
+        : { value: 'Offline', tone: 'bad', dot: 'bad', health: 'bad' };
+  const phone = !loaded
+    ? { value: 'Checking', health: 'off' }
+    : !live.backendConnected ? { value: 'Unverified', health: 'warn' }
+      : mob.sharing_active && live.mobIsFresh ? { value: 'Live GPS', health: 'ok' }
+        : mob.sharing_active ? { value: 'Stale', health: 'warn' }
+          : { value: 'Not sharing', health: 'off' };
+  const backend = !loaded && backendOnline
+    ? { value: 'Checking', tone: 'off', dot: 'off' }
+    : backendOnline ? { value: 'Online', tone: 'ok', dot: 'ok' } : { value: 'Unreachable', tone: 'bad', dot: 'bad' };
+
+  const connectivity = [
+    { id: 'backend', label: 'Backend', ...backend, detail: backendOnline ? 'The GuardianPi server is reachable.' : 'The GuardianPi server cannot be reached.' },
+    { id: 'hardware', label: 'ESP32-CAM', ...hardware, detail: 'Heartbeat status of the motorcycle unit.' }
+  ];
+  const healthRows = [
+    { id: 'hw', label: 'ESP32-CAM', value: hardware.value, tone: hardware.health },
+    { id: 'phone', label: 'Companion', value: phone.value, tone: phone.health },
+    { id: 'api', label: 'Backend', value: backend.value, tone: backend.tone === 'ok' ? 'ok' : backend.tone === 'bad' ? 'bad' : 'off' }
+  ];
+
+  /**
+   * One context object for every workspace page. See docs/ui-architecture.md.
+   */
+  const ctx = {
+    page, stats, accidents, logs, live, loaded, nowMs, backendOnline, isRemote, busy, testMode,
+    authUser: authSession?.user || null,
+    handlers,
+    go: navigate,
+    openIncident,
+    selection: { emergencyId, setEmergencyId, blackBoxId, setBlackBoxId },
+    logsPaused,
+    setLogsPaused,
+    syncText: syncLabel(stats, backendOnline, nowMs)
+  };
+
+  const Page = PAGES[page] || OverviewPage;
 
   return (
-    <div className="app">
-      <TopBar
+    <div className={`app ${collapsed ? 'collapsed' : ''} ${drawer ? 'drawer-open' : ''}`}>
+      <Sidebar
         page={page}
         onNavigate={navigate}
-        health={health}
+        collapsed={collapsed}
+        onToggle={() => setCollapsed((c) => !c)}
+        mobileOpen={drawer}
+        onCloseMobile={() => setDrawer(false)}
         activeCount={activeCount}
+        healthRows={healthRows}
         authUser={authSession?.user || null}
         isRemote={isRemote}
         onDemo={() => setDemoOpen(true)}
-        onAbout={() => setAboutOpen(true)}
         onLogout={onLogout}
       />
 
-      {demoActive && (
-        <div className="ribbon no-print" role="status">You are looking at a demo incident. No real messages or calls are sent.</div>
-      )}
+      <div className="workspace">
+        <AppHeader
+          page={page}
+          connectivity={connectivity}
+          activeCount={activeCount}
+          syncText={ctx.syncText}
+          onOpenMenu={() => setDrawer(true)}
+          onNavigate={navigate}
+        />
 
-      {!backendOnline && (
-        <Banner tone="bad" className="banner-wide no-print">
-          Cannot reach the GuardianPi server. Make sure it is running on the computer.
-          {live.lastSyncClock ? ` Showing what was received at ${live.lastSyncClock}.` : ''} Live status is not verified until it reconnects.
-        </Banner>
-      )}
+        {testMode && (
+          <div className="test-banner no-print" role="status">
+            <Info size={16} aria-hidden="true" />
+            <span><b>{testMode.title}.</b> {testMode.text}</span>
+          </div>
+        )}
+        {demoActive && (
+          <div className="demo-ribbon no-print" role="status">
+            <Info size={16} aria-hidden="true" />
+            <span>A demo incident is active. It is labelled as a demo, and no real message or call is sent for it.</span>
+          </div>
+        )}
+        {!backendOnline && (
+          <div className="offline-banner no-print" role="alert">
+            <Info size={16} aria-hidden="true" style={{ marginTop: 2 }} />
+            <span>
+              <b>The GuardianPi server cannot be reached.</b>{' '}
+              {live.lastSyncClock ? `Showing information cached at ${live.lastSyncClock}.` : 'No cached information is available.'} Hardware and GPS status are not verified until the connection returns.
+            </span>
+          </div>
+        )}
 
-      {Boolean(stats?.hardware_evidence_test_mode) && (
-        <Banner tone="warn" className="banner-wide no-print">
-          Test mode is on. Crashes save photos and location, but no text messages or calls are sent. Turn it off before real rides.
-        </Banner>
-      )}
-
-      <main className="page">
-        {page === 'live' && (
-          <LivePage
-            stats={stats}
-            live={live}
-            accidents={accidents}
-            nowMs={nowMs}
-            selectedId={liveSelectedId}
-            onSelectId={setLiveSelectedId}
-            isRemote={isRemote}
-            onOpenIncident={openIncident}
-            {...caseHandlers}
-          />
-        )}
-        {page === 'incidents' && (
-          <IncidentsPage
-            accidents={accidents}
-            nowMs={nowMs}
-            selectedId={incidentSelectedId}
-            onSelectId={setIncidentSelectedId}
-            isRemote={isRemote}
-            {...caseHandlers}
-          />
-        )}
-        {page === 'setup' && (
-          <SetupPage
-            stats={stats}
-            backendOnline={backendOnline}
-            nowMs={nowMs}
-            isRemote={isRemote}
-            busy={busy}
-            onRotatePairingToken={onRotateToken}
-          />
-        )}
-        {page === 'activity' && (
-          <ActivityPage
-            logs={logs}
-            accidents={accidents}
-            paused={logsPaused}
-            onTogglePause={() => setLogsPaused((p) => !p)}
-            onRefresh={() => refresh(true)}
-            onOpenIncident={openIncident}
-          />
-        )}
-      </main>
+        <main className="content">
+          <div key={page} className="page-key">
+            <Page ctx={ctx} />
+          </div>
+        </main>
+      </div>
 
       <EmergencyAlertModal
-        alertAccident={pendingAlert}
+        alertAccident={stats?.pending_alert || null}
         serverReceivedAtMs={stats?._receivedAtMs}
-        onCancelAlert={onCancelAlert}
-        onSendSos={onSendSos}
+        onCancelAlert={handlers.cancelAlert}
+        onSendSos={handlers.sendSos}
         busy={busy}
       />
 
       {lightbox && (
-        <ImageLightbox
-          image={lightbox}
-          imagesList={lightboxList}
-          onClose={() => setLightbox(null)}
-          onNavigate={setLightbox}
-        />
+        <ImageLightbox image={lightbox} imagesList={lightboxList} onClose={() => setLightbox(null)} onNavigate={setLightbox} />
       )}
 
       <SimulationModal isOpen={demoOpen} onClose={() => setDemoOpen(false)} onSimulationSuccess={() => refresh(true)} />
-      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
+      {printId != null && <PrintHost accidentId={printId} onDone={() => setPrintId(null)} />}
     </div>
   );
 }
